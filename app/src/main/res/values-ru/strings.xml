@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DuoX</string>
+
+    <!-- Permissions -->
+    <string name="permission_title">Доступ к хранилищу</string>
+    <string name="permission_body_all_files">DuoX нужен доступ ко всем файлам, чтобы обе панели могли просматривать, копировать, перемещать и управлять файлами в общем хранилище.</string>
+    <string name="permission_body_legacy">DuoX нужно разрешение на хранилище, чтобы просматривать файлы и управлять ими на этом устройстве.</string>
+    <string name="permission_step_toggle">Откройте системные настройки и включите доступ ко всем файлам для DuoX.</string>
+    <string name="permission_open_settings">Открыть системный переключатель</string>
+    <string name="permission_grant">Выдать разрешение</string>
+    <string name="permission_refresh">Доступ уже выдан</string>
+    <string name="permission_denied">Доступ к хранилищу всё ещё отсутствует. DuoX не может показать файлы, пока разрешение не выдано.</string>
+
+    <!-- Panes and navigation -->
+    <string name="pane_left">Панель 1</string>
+    <string name="pane_right">Панель 2</string>
+    <string name="pane_active">Активна</string>
+    <string name="tab_new">Новая вкладка</string>
+    <string name="tab_close">Закрыть вкладку</string>
+    <string name="tab_untitled">Папка</string>
+    <string name="nav_back">Назад</string>
+    <string name="nav_forward">Вперёд</string>
+    <string name="nav_up">Вверх</string>
+    <string name="nav_refresh">Обновить</string>
+    <string name="path_home">Домой</string>
+    <string name="empty_folder">Эта папка пуста</string>
+    <string name="empty_filter">Нет элементов по фильтру</string>
+    <string name="loading">Загрузка…</string>
+    <string name="error_list">Не удалось открыть эту папку</string>
+    <string name="filter_hint">Фильтр в папке</string>
+    <string name="filter_clear">Сбросить фильтр</string>
+    <string name="quick_access">Быстрый доступ</string>
+    <string name="quick_home">Домой</string>
+    <string name="quick_downloads">Загрузки</string>
+    <string name="quick_documents">Документы</string>
+    <string name="quick_dcim">DCIM</string>
+    <string name="quick_pictures">Изображения</string>
+    <string name="quick_music">Музыка</string>
+    <string name="quick_root">Внутренняя память</string>
+    <string name="bookmarks">Закладки</string>
+    <string name="bookmark_add">Закрепить текущую папку</string>
+    <string name="bookmark_remove">Удалить закладку</string>
+    <string name="volumes">Тома</string>
+    <string name="show_hidden">Показать скрытые файлы</string>
+    <string name="hide_hidden">Скрыть скрытые файлы</string>
+
+    <!-- Sort -->
+    <string name="sort">Сортировка</string>
+    <string name="sort_name">Имя</string>
+    <string name="sort_size">Размер</string>
+    <string name="sort_modified">Изменён</string>
+    <string name="sort_extension">Расширение</string>
+    <string name="sort_ascending">По возрастанию</string>
+    <string name="sort_descending">По убыванию</string>
+    <string name="sort_folders_first">Сначала папки</string>
+
+    <!-- Selection -->
+    <string name="selection_count">Выбрано: %1$d</string>
+    <string name="selection_size">%1$s</string>
+    <string name="select_all">Выбрать все</string>
+    <string name="select_invert">Инвертировать</string>
+    <string name="select_clear">Сбросить</string>
+    <string name="item_folder">Папка</string>
+    <string name="item_file">Файл</string>
+
+    <!-- Actions -->
+    <string name="action_copy">Копировать</string>
+    <string name="action_move">Переместить</string>
+    <string name="action_new">Создать</string>
+    <string name="action_rename">Переименовать</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_zip">ZIP</string>
+    <string name="action_extract">Извлечь</string>
+    <string name="action_more">Ещё</string>
+    <string name="action_search">Поиск</string>
+    <string name="action_settings">Настройки</string>
+    <string name="action_properties">Свойства</string>
+    <string name="action_open">Открыть</string>
+    <string name="action_open_with">Открыть с помощью</string>
+    <string name="action_share">Поделиться</string>
+    <string name="action_edit">Изменить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_ok">ОК</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_close">Закрыть</string>
+    <string name="action_create">Создать</string>
+    <string name="action_apply">Применить</string>
+    <string name="copy_to_other">Копировать в другую панель</string>
+    <string name="move_to_other">Переместить в другую панель</string>
+    <string name="new_folder">Новая папка</string>
+    <string name="new_file">Новый файл</string>
+    <string name="name_hint">Имя</string>
+    <string name="compress_zip">Упаковать в ZIP</string>
+    <string name="extract_here">Извлечь в эту панель</string>
+    <string name="extract_other">Извлечь в другую панель</string>
+    <string name="extract_subfolder">Извлечь в подпапку</string>
+
+    <!-- Dialogs -->
+    <string name="delete_title">Удалить элементы?</string>
+    <string name="delete_message">Удалить %1$d элемент(ов) (%2$s)? Это действие нельзя отменить.</string>
+    <string name="rename_title">Переименовать</string>
+    <string name="batch_rename_title">Пакетное переименование</string>
+    <string name="batch_prefix">Префикс</string>
+    <string name="batch_suffix">Суффикс</string>
+    <string name="batch_find">Найти</string>
+    <string name="batch_replace">Заменить</string>
+    <string name="batch_preview">Предпросмотр</string>
+    <string name="create_folder_title">Новая папка</string>
+    <string name="create_file_title">Новый файл</string>
+    <string name="zip_name_title">Имя архива</string>
+    <string name="conflict_title">Файл уже существует</string>
+    <string name="conflict_message">%1$s уже есть в папке назначения.</string>
+    <string name="conflict_overwrite">Перезаписать</string>
+    <string name="conflict_skip">Пропустить</string>
+    <string name="conflict_keep_both">Сохранить оба</string>
+    <string name="conflict_apply_all">Применить ко всем оставшимся</string>
+    <string name="operation_copying">Копирование…</string>
+    <string name="operation_moving">Перемещение…</string>
+    <string name="operation_deleting">Удаление…</string>
+    <string name="operation_zipping">Создание ZIP…</string>
+    <string name="operation_extracting">Извлечение…</string>
+    <string name="operation_progress">%1$d / %2$d</string>
+    <string name="operation_cancelled">Операция отменена</string>
+    <string name="operation_failed">Ошибка операции: %1$s</string>
+    <string name="operation_done">Готово</string>
+    <string name="need_selection">Выберите хотя бы один элемент</string>
+    <string name="need_other_pane">В другой панели нет доступной для записи папки</string>
+    <string name="invalid_name">Введите корректное имя</string>
+    <string name="zip_only">Выберите ZIP-архив для извлечения</string>
+
+    <!-- Properties -->
+    <string name="properties_title">Свойства</string>
+    <string name="properties_path">Путь</string>
+    <string name="properties_size">Размер</string>
+    <string name="properties_size_calculating">Подсчёт…</string>
+    <string name="properties_permissions">Права</string>
+    <string name="properties_modified">Изменён</string>
+    <string name="properties_mime">MIME-тип</string>
+    <string name="properties_hash">SHA-256</string>
+    <string name="properties_hash_folder">Недоступно для папок</string>
+    <string name="properties_hash_calculating">Хеширование…</string>
+    <string name="perm_read">Чтение</string>
+    <string name="perm_write">Запись</string>
+    <string name="perm_execute">Выполнение</string>
+    <string name="yes">Да</string>
+    <string name="no">Нет</string>
+
+    <!-- Search -->
+    <string name="search_title">Поиск</string>
+    <string name="search_hint">Имя, фрагмент или шаблон (* ?)</string>
+    <string name="search_start">Искать</string>
+    <string name="search_stop">Стоп</string>
+    <string name="search_running">Поиск…</string>
+    <string name="search_empty">Совпадений нет</string>
+    <string name="search_results">Результатов: %1$d</string>
+    <string name="search_jump">Открыть расположение</string>
+    <string name="search_from">Поиск от %1$s</string>
+
+    <!-- Editor -->
+    <string name="editor_title">Текстовый редактор</string>
+    <string name="editor_saved">Сохранено</string>
+    <string name="editor_unsaved">Есть несохранённые изменения</string>
+    <string name="editor_too_large">Файл слишком большой для встроенного редактора</string>
+    <string name="editor_read_error">Не удалось прочитать этот файл</string>
+    <string name="editor_save_error">Не удалось сохранить этот файл</string>
+    <string name="editor_discard_title">Отменить изменения?</string>
+    <string name="editor_discard_message">Есть несохранённые правки.</string>
+    <string name="editor_discard">Не сохранять</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_theme">Тема</string>
+    <string name="settings_theme_system">Системная</string>
+    <string name="settings_theme_light">Светлая</string>
+    <string name="settings_theme_dark">Тёмная</string>
+    <string name="settings_dynamic_color">Динамические цвета</string>
+    <string name="settings_dynamic_color_summary">Использовать цвета обоев на Android 12+</string>
+    <string name="settings_show_hidden">Показывать скрытые файлы</string>
+    <string name="settings_default_sort">Сортировка по умолчанию</string>
+    <string name="settings_density">Плотность списка</string>
+    <string name="settings_density_compact">Компактная</string>
+    <string name="settings_density_comfortable">Комфортная</string>
+    <string name="settings_confirm_delete">Подтверждать удаление</string>
+    <string name="settings_version">Версия %1$s (%2$d)</string>
+    <string name="settings_about">Двухпанельный файловый менеджер DuoX</string>
+
+    <!-- Misc -->
+    <string name="bytes">%1$d Б</string>
+    <string name="kilobytes">%1$.1f КБ</string>
+    <string name="megabytes">%1$.1f МБ</string>
+    <string name="gigabytes">%1$.2f ГБ</string>
+    <string name="open_failed">Нет приложения для открытия этого файла</string>
+    <string name="share_failed">Не удалось поделиться этим файлом</string>
+    <string name="zip_browse">Архив</string>
+    <string name="more_title">Другие действия</string>
+    <string name="swap_panes">Поменять панели местами</string>
+    <string name="copy_path">Копировать путь</string>
+    <string name="path_copied">Путь скопирован</string>
+</resources>
