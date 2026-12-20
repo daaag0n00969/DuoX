@@ -70,4 +70,30 @@ class ZipEngineTest {
         assertThat(result.isFailure).isTrue()
         assertThat(File(tmp.root, "escape.txt").exists()).isFalse()
     }
+
+    @Test
+    fun extractionAsksAgainAfterSingleOverwrite() = runTest {
+        val zip = File(tmp.root, "notes.zip")
+        val dest = tmp.newFolder("dest")
+        val names = listOf("first.txt", "second.txt")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            names.forEach { name ->
+                out.putNextEntry(ZipEntry(name))
+                out.write("new".toByteArray())
+                out.closeEntry()
+                File(dest, name).writeText("old")
+            }
+        }
+        val prompts = mutableListOf<String>()
+        val handler = ConflictHandler { conflict ->
+            prompts += File(conflict.destinationPath).name
+            if (prompts.size == 1) ConflictPolicy.OVERWRITE else ConflictPolicy.SKIP
+        }
+
+        engine.extractZip(zip, dest, policy = ConflictPolicy.ASK, conflictHandler = handler)
+
+        assertThat(prompts).containsExactlyElementsIn(names).inOrder()
+        assertThat(File(dest, names[0]).readText()).isEqualTo("new")
+        assertThat(File(dest, names[1]).readText()).isEqualTo("old")
+    }
 }

@@ -3,6 +3,8 @@ package io.duox.filemanager.engine
 import io.duox.filemanager.domain.model.BatchRenamePreview
 import io.duox.filemanager.domain.model.BatchRenameSpec
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 object Names {
     fun isValid(name: String): Boolean {
@@ -13,14 +15,14 @@ object Names {
 
     fun uniqueSibling(directory: File, desiredName: String): File {
         val direct = File(directory, desiredName)
-        if (!direct.exists()) return direct
+        if (!Files.exists(direct.toPath(), NOFOLLOW_LINKS)) return direct
         val dot = desiredName.lastIndexOf('.')
         val base = if (dot > 0) desiredName.substring(0, dot) else desiredName
         val ext = if (dot > 0) desiredName.substring(dot) else ""
         var index = 1
         while (true) {
             val candidate = File(directory, "$base ($index)$ext")
-            if (!candidate.exists()) return candidate
+            if (!Files.exists(candidate.toPath(), NOFOLLOW_LINKS)) return candidate
             index++
         }
     }

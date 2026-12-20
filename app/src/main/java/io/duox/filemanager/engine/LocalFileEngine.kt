@@ -15,6 +15,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Collections
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -173,18 +175,25 @@ class LocalFileEngine : FileEngine {
                     entry.name == wanted || entry.name.startsWith(wanted.trimEnd('/') + "/")
                 }
             }
-            var sticky = policy
+            // Check every output before opening any stream or asking about replacement.
+            val outputs = selected.map { entry ->
+                checkCancelled(cancelled)
+                safeExtractTarget(destinationDir, entry.name).also {
+                    if (!entry.isDirectory) ensureArchiveIsNotReplaced(zipFile, it)
+                }
+            }
             selected.forEachIndexed { index, entry ->
                 checkCancelled(cancelled)
                 progress.onProgress(OperationProgress(OperationKind.EXTRACT, entry.name, index, selected.size))
-                val outFile = safeExtractTarget(destinationDir, entry.name)
+                val outFile = outputs[index]
                 if (entry.isDirectory) {
                     outFile.mkdirs()
                     return@forEachIndexed
                 }
                 outFile.parentFile?.mkdirs()
-                val target = resolveConflict(File(zipFile.parentFile, entry.name), outFile, sticky, conflictHandler) { sticky = it }
-                    ?: return@forEachIndexed
+                val target = resolveConflict(File(zipFile.parentFile, entry.name), outFile, policy, conflictHandler, cancelled) {
+                    ensureArchiveIsNotReplaced(zipFile, it)
+                } ?: return@forEachIndexed
                 zip.getInputStream(entry).use { input ->
                     FileOutputStream(target).use { output -> input.copyTo(output) }
                 }
@@ -301,14 +310,18 @@ class LocalFileEngine : FileEngine {
         kind: OperationKind,
         deleteSource: Boolean,
     ) {
+        // Reject overlaps for the whole selection before creating any directories or showing a prompt.
+        val destinations = sources.map { source ->
+            checkCancelled(cancelled)
+            File(destinationDir, source.name).also { ensureTransferDoesNotOverlap(source, it) }
+        }
         destinationDir.mkdirs()
-        var sticky = policy
         sources.forEachIndexed { index, source ->
             checkCancelled(cancelled)
             progress.onProgress(OperationProgress(kind, source.name, index, sources.size))
-            val desired = File(destinationDir, source.name)
-            val target = resolveConflict(source, desired, sticky, conflictHandler) { sticky = it } ?: return@forEachIndexed
-            if (source.canonicalFile == target.canonicalFile) return@forEachIndexed
+            val target = resolveConflict(source, destinations[index], policy, conflictHandler, cancelled) {
+                ensureTransferDoesNotOverlap(source, it)
+            } ?: return@forEachIndexed
             if (deleteSource && source.renameTo(target)) {
                 return@forEachIndexed
             }
@@ -320,29 +333,63 @@ class LocalFileEngine : FileEngine {
         progress.onProgress(OperationProgress(kind, "", sources.size, sources.size))
     }
 
+    private fun ensureTransferDoesNotOverlap(source: File, target: File) {
+        val from = source.canonicalFile.toPath()
+        val to = target.canonicalFile.toPath()
+        check(!from.startsWith(to) && !to.startsWith(from) && !sameExistingFile(source, target)) {
+            "transfer_overlap"
+        }
+    }
+
+    private fun ensureArchiveIsNotReplaced(archive: File, target: File) {
+        check(!archive.canonicalFile.toPath().startsWith(target.canonicalFile.toPath()) &&
+            !sameExistingFile(archive, target)) {
+            "extract_archive_overlap"
+        }
+    }
+
+    private fun sameExistingFile(first: File, second: File): Boolean =
+        first.exists() && second.exists() && Files.isSameFile(first.toPath(), second.toPath())
+
     private suspend fun resolveConflict(
         source: File,
         desired: File,
         policy: ConflictPolicy,
         handler: ConflictHandler?,
-        remember: (ConflictPolicy) -> Unit,
+        cancelled: () -> Boolean,
+        validateTarget: (File) -> Unit,
     ): File? {
-        if (!desired.exists()) return desired
+        validateTarget(desired)
+        if (!Files.exists(desired.toPath(), NOFOLLOW_LINKS)) return desired
+        // Explicit batch policies are used as supplied. ASK decisions are per item unless the
+        // caller's handler remembers an explicit "apply to all" choice.
         val decided = if (policy == ConflictPolicy.ASK) {
             handler?.resolve(ConflictInfo(source.absolutePath, desired.absolutePath, desired.name))
                 ?: ConflictPolicy.SKIP
         } else {
             policy
         }
-        if (decided != ConflictPolicy.ASK) remember(decided)
+        coroutineContext.ensureActive()
+        checkCancelled(cancelled)
         return when (decided) {
             ConflictPolicy.SKIP, ConflictPolicy.ASK -> null
             ConflictPolicy.OVERWRITE -> {
-                if (desired.isDirectory) desired.deleteRecursively() else desired.delete()
+                validateTarget(desired)
+                removeForReplacement(desired)
                 desired
             }
-            ConflictPolicy.KEEP_BOTH -> Names.uniqueSibling(desired.parentFile ?: return desired, desired.name)
+            ConflictPolicy.KEEP_BOTH -> Names.uniqueSibling(checkNotNull(desired.parentFile), desired.name)
+                .also(validateTarget)
         }
+    }
+
+    private fun removeForReplacement(file: File) {
+        val path = file.toPath()
+        // Replace a link, never its target or the target's children.
+        if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
+            checkNotNull(file.listFiles()) { "Cannot read destination directory" }.forEach(::removeForReplacement)
+        }
+        Files.deleteIfExists(path)
     }
 
     private fun copyRecursively(source: File, target: File, cancelled: () -> Boolean) {

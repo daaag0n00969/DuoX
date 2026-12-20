@@ -85,6 +85,8 @@ fun BrowserScreen(
             "zip_only" -> resources.getString(R.string.zip_only)
             "cancelled" -> resources.getString(R.string.operation_cancelled)
             "done" -> resources.getString(R.string.operation_done)
+            "transfer_overlap" -> resources.getString(R.string.transfer_overlap)
+            "extract_archive_overlap" -> resources.getString(R.string.extract_archive_overlap)
             else -> resources.getString(R.string.operation_failed, message)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()

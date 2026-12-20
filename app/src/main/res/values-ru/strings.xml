@@ -124,6 +124,8 @@
     <string name="operation_cancelled">Операция отменена</string>
     <string name="operation_failed">Ошибка операции: %1$s</string>
     <string name="operation_done">Готово</string>
+    <string name="transfer_overlap">Исходный путь и путь назначения пересекаются. Выберите другую папку.</string>
+    <string name="extract_archive_overlap">Распаковка перезаписала бы исходный архив. Выберите другую папку.</string>
     <string name="need_selection">Выберите хотя бы один элемент</string>
     <string name="need_other_pane">В другой панели нет доступной для записи папки</string>
     <string name="invalid_name">Введите корректное имя</string>

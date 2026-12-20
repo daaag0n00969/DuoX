@@ -124,6 +124,8 @@
     <string name="operation_cancelled">Operation cancelled</string>
     <string name="operation_failed">Operation failed: %1$s</string>
     <string name="operation_done">Done</string>
+    <string name="transfer_overlap">The source and destination overlap. Choose another destination folder.</string>
+    <string name="extract_archive_overlap">Extraction would replace the source archive. Choose another destination folder.</string>
     <string name="need_selection">Select at least one item</string>
     <string name="need_other_pane">The other pane has no writable folder</string>
     <string name="invalid_name">Enter a valid name</string>

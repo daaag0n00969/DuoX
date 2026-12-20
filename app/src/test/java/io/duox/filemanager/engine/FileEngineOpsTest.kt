@@ -11,6 +11,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class FileEngineOpsTest {
     @get:Rule
@@ -102,5 +103,65 @@ class FileEngineOpsTest {
         File(root, "dir/b.bin").writeBytes(ByteArray(5))
         assertThat(engine.folderSize(File(root, "dir"))).isEqualTo(15)
         assertThat(engine.sha256(file)).isEqualTo("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
+    @Test
+    fun copyAndMoveIntoSameFolderLeaveFileUntouchedAndDoNotPrompt() = runTest {
+        val file = File(root, "note.txt").apply { writeText("keep me") }
+        val unexpectedPrompt = ConflictHandler { error("must not prompt for the same file") }
+
+        val copy = runCatching { engine.copy(listOf(file), root, ConflictPolicy.ASK, unexpectedPrompt) }
+        val move = runCatching { engine.move(listOf(file), root, ConflictPolicy.OVERWRITE) }
+
+        assertThat(copy.exceptionOrNull()?.message).isEqualTo("transfer_overlap")
+        assertThat(move.exceptionOrNull()?.message).isEqualTo("transfer_overlap")
+        assertThat(file.readText()).isEqualTo("keep me")
+    }
+
+    @Test
+    fun aliasOfSourceDirectoryDoesNotAllowReplacingSource() = runTest {
+        val source = File(root, "source").apply { mkdir() }
+        val alias = Files.createSymbolicLink(File(root, "alias").toPath(), source.toPath()).toFile()
+        val file = File(source, "note.txt").apply { writeText("original") }
+
+        val result = runCatching { engine.move(listOf(file), alias, ConflictPolicy.OVERWRITE) }
+
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("transfer_overlap")
+        assertThat(file.readText()).isEqualTo("original")
+    }
+
+    @Test
+    fun copyingFolderIntoItselfDoesNotCreateDestination() = runTest {
+        val source = File(root, "source").apply { mkdir() }
+        val file = File(source, "note.txt").apply { writeText("original") }
+        val destination = File(source, "subfolder")
+
+        val result = runCatching { engine.copy(listOf(source), destination, ConflictPolicy.OVERWRITE) }
+
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("transfer_overlap")
+        assertThat(file.readText()).isEqualTo("original")
+        assertThat(destination.exists()).isFalse()
+    }
+
+    @Test
+    fun copyAsksAgainAfterSingleOverwrite() = runTest {
+        val src = File(root, "src").apply { mkdir() }
+        val dest = File(root, "dest").apply { mkdir() }
+        val names = listOf("first.txt", "second.txt")
+        val sources = names.map { name ->
+            File(dest, name).writeText("old")
+            File(src, name).apply { writeText("new") }
+        }
+        val prompts = mutableListOf<String>()
+        val handler = ConflictHandler { conflict ->
+            prompts += File(conflict.destinationPath).name
+            if (prompts.size == 1) ConflictPolicy.OVERWRITE else ConflictPolicy.SKIP
+        }
+
+        engine.copy(sources, dest, ConflictPolicy.ASK, handler)
+
+        assertThat(prompts).containsExactlyElementsIn(names).inOrder()
+        assertThat(File(dest, names[0]).readText()).isEqualTo("new")
+        assertThat(File(dest, names[1]).readText()).isEqualTo("old")
     }
 }
