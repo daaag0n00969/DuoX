@@ -20,4 +20,5 @@ out/
 keystore.properties
 *.jks
 *.keystore
+!app/debug.keystore
 *.log

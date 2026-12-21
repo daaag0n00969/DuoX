@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.automirrored.outlined.Sort
@@ -41,8 +42,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +70,7 @@ fun PaneView(
     pane: PaneState,
     listing: PaneListing,
     active: Boolean,
+    compact: Boolean,
     density: ListDensity,
     onActivate: () -> Unit,
     onBack: () -> Unit,
@@ -85,38 +92,48 @@ fun PaneView(
 ) {
     val tab = pane.activeTab
     val borderColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val corner = if (compact) 8.dp else 16.dp
+    var filterOpen by rememberSaveable(pane.id, tab.id) { mutableStateOf(false) }
+    val showFilter = filterOpen || tab.filter.isNotBlank()
     Column(
         modifier = modifier
             .fillMaxSize()
-            .border(if (active) 2.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
+            .border(if (active) 2.dp else 1.dp, borderColor, RoundedCornerShape(corner))
+            .clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surface)
             .combinedClickable(onClick = onActivate, onLongClick = onActivate),
     ) {
         PaneHeader(
             pane = pane,
             active = active,
+            compact = compact,
+            filterActive = showFilter,
             onBack = onBack,
             onForward = onForward,
             onUp = onUp,
             onRefresh = onRefresh,
             onSort = onSort,
             onSearch = onSearch,
+            onFilter = { filterOpen = !filterOpen },
             onMore = onMore,
             onAddTab = onAddTab,
             onCloseTab = onCloseTab,
             onSelectTab = onSelectTab,
         )
-        Breadcrumbs(location = tab.location, onClick = onBreadcrumb)
-        OutlinedTextField(
-            value = tab.filter,
-            onValueChange = onFilter,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.filter_hint)) },
-        )
+        Breadcrumbs(location = tab.location, compact = compact, onClick = onBreadcrumb)
+        if (showFilter) {
+            OutlinedTextField(
+                value = tab.filter,
+                onValueChange = onFilter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 2.dp else 4.dp),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                placeholder = { Text(stringResource(R.string.filter_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = OutlinedTextFieldDefaults.colors(),
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 listing.loading && listing.items.isEmpty() -> {
@@ -160,61 +177,95 @@ fun PaneView(
 private fun PaneHeader(
     pane: PaneState,
     active: Boolean,
+    compact: Boolean,
+    filterActive: Boolean,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onUp: () -> Unit,
     onRefresh: () -> Unit,
     onSort: () -> Unit,
     onSearch: () -> Unit,
+    onFilter: () -> Unit,
     onMore: () -> Unit,
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
 ) {
     val tab = pane.activeTab
+    val iconButtonSize = if (compact) 32.dp else 40.dp
+    val iconSize = if (compact) 18.dp else 22.dp
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(if (pane.id == PaneId.LEFT) R.string.pane_left else R.string.pane_right),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 8.dp),
-            )
             if (active) {
-                Text(
-                    text = " · ${stringResource(R.string.pane_active)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                Box(
+                    Modifier
+                        .padding(start = 6.dp)
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onBack, enabled = tab.canGoBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.nav_back))
+            Text(
+                text = stringResource(if (pane.id == PaneId.LEFT) R.string.pane_left else R.string.pane_right),
+                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp, end = 4.dp),
+            )
+            Row(
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactIconButton(onClick = onBack, enabled = tab.canGoBack, size = iconButtonSize) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.nav_back), Modifier.size(iconSize))
+                }
+                CompactIconButton(onClick = onForward, enabled = tab.canGoForward, size = iconButtonSize) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, stringResource(R.string.nav_forward), Modifier.size(iconSize))
+                }
+                CompactIconButton(onClick = onUp, size = iconButtonSize) {
+                    Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.nav_up), Modifier.size(iconSize))
+                }
+                CompactIconButton(onClick = onRefresh, size = iconButtonSize) {
+                    Icon(Icons.Outlined.Refresh, stringResource(R.string.nav_refresh), Modifier.size(iconSize))
+                }
+                CompactIconButton(onClick = onSort, size = iconButtonSize) {
+                    Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.sort), Modifier.size(iconSize))
+                }
+                CompactIconButton(onClick = onFilter, size = iconButtonSize) {
+                    Icon(
+                        Icons.Outlined.FilterAlt,
+                        stringResource(R.string.filter_toggle),
+                        Modifier.size(iconSize),
+                        tint = if (filterActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                CompactIconButton(onClick = onSearch, size = iconButtonSize) {
+                    Icon(Icons.Outlined.Search, stringResource(R.string.action_search), Modifier.size(iconSize))
+                }
+                CompactIconButton(onClick = onMore, size = iconButtonSize) {
+                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.action_more), Modifier.size(iconSize))
+                }
             }
-            IconButton(onClick = onForward, enabled = tab.canGoForward) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, stringResource(R.string.nav_forward))
-            }
-            IconButton(onClick = onUp) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.nav_up)) }
-            IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, stringResource(R.string.nav_refresh)) }
-            IconButton(onClick = onSort) { Icon(Icons.AutoMirrored.Outlined.Sort, stringResource(R.string.sort)) }
-            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, stringResource(R.string.action_search)) }
-            IconButton(onClick = onMore) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.action_more)) }
         }
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 6.dp, vertical = if (compact) 0.dp else 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             pane.tabs.forEachIndexed { index, item ->
                 FilterChip(
                     selected = index == pane.activeTabIndex,
                     onClick = { onSelectTab(index) },
+                    modifier = if (compact) Modifier.height(28.dp) else Modifier,
                     label = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingIcon = if (pane.tabs.size > 1) {
                         {
@@ -231,21 +282,33 @@ private fun PaneHeader(
                     },
                 )
             }
-            IconButton(onClick = onAddTab) {
-                Icon(Icons.Outlined.Add, stringResource(R.string.tab_new))
+            CompactIconButton(onClick = onAddTab, size = iconButtonSize) {
+                Icon(Icons.Outlined.Add, stringResource(R.string.tab_new), Modifier.size(iconSize))
             }
         }
     }
 }
 
 @Composable
-private fun Breadcrumbs(location: String, onClick: (String) -> Unit) {
+private fun CompactIconButton(
+    onClick: () -> Unit,
+    size: androidx.compose.ui.unit.Dp,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(size)) {
+        content()
+    }
+}
+
+@Composable
+private fun Breadcrumbs(location: String, compact: Boolean, onClick: (String) -> Unit) {
     val crumbs = buildCrumbs(location)
     Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = if (compact) 0.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         crumbs.forEachIndexed { index, crumb ->
@@ -259,7 +322,10 @@ private fun Breadcrumbs(location: String, onClick: (String) -> Unit) {
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             if (index != crumbs.lastIndex) {
-                Text(" / ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (crumb.label == "/") " " else " / ",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -306,7 +372,7 @@ private fun FileRow(
     onLongPress: () -> Unit,
 ) {
     val context = LocalContext.current
-    val vertical = if (density == ListDensity.COMPACT) 6.dp else 10.dp
+    val vertical = if (density == ListDensity.COMPACT) 4.dp else 8.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()

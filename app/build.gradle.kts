@@ -32,6 +32,12 @@ android {
         file(keystorePath).exists()
 
     signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            this.keyAlias = "androiddebugkey"
+            this.keyPassword = "android"
+        }
         if (canSignRelease) {
             create("release") {
                 storeFile = file(keystorePath!!)
@@ -56,6 +62,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

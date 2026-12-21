@@ -32,7 +32,8 @@ Pane history, tabs, sort, filter, and selection live in `domain.pane.PaneReducer
 - Branch from `main` and open a PR against `main`. Do not push directly to `main`.
 - Keep PRs focused. Prefer one feature or fix per PR.
 - Run `./gradlew testDebugUnitTest lintDebug assembleDebug` before requesting review.
-- Do not commit `local.properties`, keystores, or APKs.
+- Do not commit `local.properties`, release keystores, or APKs.
+- `app/debug.keystore` is the shared non-secret debug signing key for consistent local/CI debug upgrades. Keep it committed. Never use it for release builds.
 - User-facing strings belong in `values/strings.xml` and `values-ru/strings.xml`.
 - Match existing Kotlin style: immutable UI state, coroutines for I/O, no business logic in Composables.
 

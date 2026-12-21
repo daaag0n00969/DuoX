@@ -27,6 +27,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.Composable
@@ -44,6 +45,7 @@ import io.duox.filemanager.R
 import io.duox.filemanager.data.FileOpenHelper
 import io.duox.filemanager.domain.model.BrowseLocation
 import io.duox.filemanager.domain.model.FileItem
+import io.duox.filemanager.domain.model.ListDensity
 import io.duox.filemanager.domain.model.PaneId
 import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.ui.common.formatSize
@@ -67,6 +69,7 @@ fun BrowserScreen(
     val resources = LocalResources.current
     val configuration = LocalConfiguration.current
     val dualVisible = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp >= 600
+    val compactHeight = configuration.screenHeightDp < 500
     val drawerState = rememberDrawerState(if (state.drawerOpen) DrawerValue.Open else DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -102,7 +105,13 @@ fun BrowserScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(R.string.app_name)) },
+                    expandedHeight = if (compactHeight) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
+                    title = {
+                        Text(
+                            stringResource(R.string.app_name),
+                            style = if (compactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        )
+                    },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Outlined.Menu, stringResource(R.string.quick_access))
@@ -123,6 +132,7 @@ fun BrowserScreen(
                     selectionCount = selected.size,
                     selectionSizeLabel = formatSize(context, viewModel.selectedSize()),
                     zipContext = zipContext,
+                    compact = compactHeight,
                     onCopy = viewModel::copyToOther,
                     onMove = viewModel::moveToOther,
                     onNew = { viewModel.showDialog { it.copy(newMenu = true) } },
@@ -149,7 +159,7 @@ fun BrowserScreen(
                 )
             },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).padding(8.dp)) {
+            Box(Modifier.fillMaxSize().padding(padding).padding(if (compactHeight) 4.dp else 8.dp)) {
                 if (dualVisible) {
                     Row(Modifier.fillMaxSize()) {
                         PaneHost(
@@ -159,9 +169,10 @@ fun BrowserScreen(
                             opener = opener,
                             onOpenSearch = onOpenSearch,
                             onOpenEditor = onOpenEditor,
+                            compact = compactHeight,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
-                        Box(Modifier.width(8.dp))
+                        Box(Modifier.width(if (compactHeight) 4.dp else 8.dp))
                         PaneHost(
                             paneId = PaneId.RIGHT,
                             state = state,
@@ -169,6 +180,7 @@ fun BrowserScreen(
                             opener = opener,
                             onOpenSearch = onOpenSearch,
                             onOpenEditor = onOpenEditor,
+                            compact = compactHeight,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
@@ -192,6 +204,7 @@ fun BrowserScreen(
                             opener = opener,
                             onOpenSearch = onOpenSearch,
                             onOpenEditor = onOpenEditor,
+                            compact = compactHeight,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -211,6 +224,7 @@ private fun PaneHost(
     opener: FileOpenHelper,
     onOpenSearch: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
+    compact: Boolean,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -218,7 +232,8 @@ private fun PaneHost(
         pane = state.panes.pane(paneId),
         listing = viewModel.listing(paneId),
         active = state.panes.activePane == paneId,
-        density = state.settings.density,
+        compact = compact,
+        density = if (compact) ListDensity.COMPACT else state.settings.density,
         onActivate = { viewModel.setActivePane(paneId) },
         onBack = {
             viewModel.setActivePane(paneId)

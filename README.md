@@ -33,6 +33,8 @@ DuoX is a modern, smartphone-ergonomic dual-pane file manager for Android, inspi
 
 The debug APK is written to `app/build/outputs/apk/debug/`.
 
+`app/debug.keystore` is a shared **non-secret** debug signing key (`alias androiddebugkey`, store/key password `android`). Local and CI `assembleDebug` builds use it so debug APKs share one certificate and can be installed as in-place updates. It is never used for release builds.
+
 Override version metadata for local or CI builds:
 
 ```bash

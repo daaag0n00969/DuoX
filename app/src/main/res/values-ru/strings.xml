@@ -30,6 +30,7 @@
     <string name="error_list">Не удалось открыть эту папку</string>
     <string name="filter_hint">Фильтр в папке</string>
     <string name="filter_clear">Сбросить фильтр</string>
+    <string name="filter_toggle">Фильтр</string>
     <string name="quick_access">Быстрый доступ</string>
     <string name="quick_home">Домой</string>
     <string name="quick_downloads">Загрузки</string>
