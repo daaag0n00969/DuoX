@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Derive version from tag
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION_NAME="${TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${VERSION_NAME}"
+          MAJOR="${MAJOR:-0}"
+          MINOR="${MINOR:-0}"
+          PATCH="${PATCH%%[^0-9]*}"
+          PATCH="${PATCH:-0}"
+          VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          if [ "$VERSION_CODE" -lt 1 ]; then VERSION_CODE=1; fi
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Version ${VERSION_NAME} (${VERSION_CODE})"
+
+      - name: Grant execute permission for Gradlew
+        run: chmod +x gradlew
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Decode signing keystore
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/duox-release.jks"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "DUOX_KEYSTORE_PATH=$RUNNER_TEMP/duox-release.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets are not configured; publishing clearly named unsigned/debug APKs."
+          fi
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.enabled == 'true'
+        run: ./gradlew assembleRelease -PversionName=${{ steps.version.outputs.name }} -PversionCode=${{ steps.version.outputs.code }} --stacktrace
+
+      - name: Build unsigned release and debug APKs
+        if: steps.signing.outputs.enabled != 'true'
+        run: |
+          ./gradlew assembleRelease assembleDebug -PversionName=${{ steps.version.outputs.name }} -PversionCode=${{ steps.version.outputs.code }} --stacktrace
+
+      - name: Collect APK artifacts
+        run: |
+          mkdir -p dist
+          VERSION="${{ steps.version.outputs.name }}"
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            cp app/build/outputs/apk/release/*.apk "dist/DuoX-v${VERSION}.apk"
+          else
+            if ls app/build/outputs/apk/release/*unsigned*.apk >/dev/null 2>&1; then
+              cp app/build/outputs/apk/release/*unsigned*.apk "dist/DuoX-v${VERSION}-unsigned.apk"
+            else
+              cp app/build/outputs/apk/release/*.apk "dist/DuoX-v${VERSION}-unsigned.apk"
+            fi
+            cp app/build/outputs/apk/debug/*.apk "dist/DuoX-v${VERSION}-debug.apk"
+          fi
+          ls -la dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*.apk
