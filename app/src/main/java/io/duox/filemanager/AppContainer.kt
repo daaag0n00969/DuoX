@@ -20,4 +20,5 @@ class AppContainer(context: Context) {
     val bookmarkRepository = BookmarkRepository(appContext)
     val storageLocator = StorageLocator(appContext)
     val fileOpenHelper = FileOpenHelper(appContext)
+    val archiveCacheDir = java.io.File(appContext.cacheDir, "archives").apply { mkdirs() }
 }

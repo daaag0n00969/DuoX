@@ -81,4 +81,16 @@ class PaneReducerTest {
         assertThat(PaneReducer.parentOf("/sdcard/a.zip!/docs")).isEqualTo("/sdcard/a.zip!/")
         assertThat(PaneReducer.parentOf("/sdcard/a.zip!/")).isEqualTo("/sdcard")
     }
+
+    @Test
+    fun zipSubdirectoryNavigationKeepsArchiveRoot() {
+        var state = PaneReducer.initial("/sdcard", "/sdcard")
+        state = PaneReducer.navigate(state, PaneId.LEFT, "/sdcard/pack.zip!/")
+        state = PaneReducer.navigate(state, PaneId.LEFT, "/sdcard/pack.zip!/publish")
+        assertThat(state.left.activeTab.location).isEqualTo("/sdcard/pack.zip!/publish")
+        state = PaneReducer.goUp(state, PaneId.LEFT)
+        assertThat(state.left.activeTab.location).isEqualTo("/sdcard/pack.zip!/")
+        state = PaneReducer.goUp(state, PaneId.LEFT)
+        assertThat(state.left.activeTab.location).isEqualTo("/sdcard")
+    }
 }

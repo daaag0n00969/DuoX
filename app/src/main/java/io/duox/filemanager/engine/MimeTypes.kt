@@ -70,6 +70,9 @@ object MimeTypes {
 
     fun isZip(name: String): Boolean = extensionOf(name) == "zip"
 
+    fun isUnsupportedArchive(name: String): Boolean =
+        extensionOf(name) in setOf("rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "cab", "iso")
+
     fun extensionOf(name: String): String {
         val trimmed = name.substringAfterLast('/', name)
         val dot = trimmed.lastIndexOf('.')

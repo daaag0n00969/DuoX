@@ -79,7 +79,12 @@ private fun DuoXNav(
     val nav = rememberNavController()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val browserViewModel: DualPaneViewModel = viewModel(
-        factory = DualPaneViewModel.factory(container.fileEngine, container.storageLocator, container.bookmarkRepository),
+        factory = DualPaneViewModel.factory(
+            container.fileEngine,
+            container.storageLocator,
+            container.bookmarkRepository,
+            container.archiveCacheDir,
+        ),
     )
     LaunchedEffect(settings) { browserViewModel.applySettings(settings) }
 

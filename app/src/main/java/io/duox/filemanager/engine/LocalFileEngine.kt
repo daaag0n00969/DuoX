@@ -163,22 +163,34 @@ class LocalFileEngine : FileEngine {
         zipFile: File,
         destinationDir: File,
         entries: List<String>?,
+        stripPrefix: String,
         policy: ConflictPolicy,
         conflictHandler: ConflictHandler?,
         cancelled: () -> Boolean,
         progress: ProgressListener,
     ) = withContext(Dispatchers.IO) {
+        when (probeZip(zipFile)) {
+            ZipProbe.ENCRYPTED -> error("zip_encrypted")
+            ZipProbe.INVALID -> error("zip_invalid")
+            ZipProbe.OK -> Unit
+        }
         destinationDir.mkdirs()
+        val prefix = stripPrefix.trim('/').let { if (it.isEmpty()) "" else "$it/" }
         ZipFile(zipFile).use { zip ->
             val selected = Collections.list(zip.entries()).filter { entry ->
-                entries == null || entries.any { wanted ->
-                    entry.name == wanted || entry.name.startsWith(wanted.trimEnd('/') + "/")
-                }
+                val name = entry.name.trimStart('/')
+                val inPrefix = prefix.isEmpty() || name == prefix.trimEnd('/') || name.startsWith(prefix)
+                inPrefix && (
+                    entries == null || entries.any { wanted ->
+                        val clean = wanted.trim('/')
+                        name == clean || name.startsWith("$clean/")
+                    }
+                    )
             }
             // Check every output before opening any stream or asking about replacement.
             val outputs = selected.map { entry ->
                 checkCancelled(cancelled)
-                safeExtractTarget(destinationDir, entry.name).also {
+                safeExtractTarget(destinationDir, relativeEntryName(entry.name, prefix)).also {
                     if (!entry.isDirectory) ensureArchiveIsNotReplaced(zipFile, it)
                 }
             }
@@ -194,8 +206,16 @@ class LocalFileEngine : FileEngine {
                 val target = resolveConflict(File(zipFile.parentFile, entry.name), outFile, policy, conflictHandler, cancelled) {
                     ensureArchiveIsNotReplaced(zipFile, it)
                 } ?: return@forEachIndexed
-                zip.getInputStream(entry).use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                try {
+                    zip.getInputStream(entry).use { input ->
+                        FileOutputStream(target).use { output ->
+                            copyStreaming(input, output, cancelled)
+                        }
+                    }
+                } catch (error: Exception) {
+                    target.delete()
+                    if (isEncryptedZip(error)) error("zip_encrypted")
+                    throw error
                 }
             }
             progress.onProgress(OperationProgress(OperationKind.EXTRACT, zipFile.name, selected.size, selected.size))
@@ -257,6 +277,61 @@ class LocalFileEngine : FileEngine {
         file.writeText(content)
     }
 
+    override fun probeZip(file: File): ZipProbe {
+        if (!file.isFile) return ZipProbe.INVALID
+        return try {
+            ZipFile(file).use { zip ->
+                val firstFile = Collections.list(zip.entries()).firstOrNull { !it.isDirectory }
+                if (firstFile != null) {
+                    zip.getInputStream(firstFile).use { input -> input.read() }
+                }
+            }
+            ZipProbe.OK
+        } catch (error: Exception) {
+            if (isEncryptedZip(error)) ZipProbe.ENCRYPTED else ZipProbe.INVALID
+        }
+    }
+
+    override suspend fun materializeZipEntry(
+        zipFile: File,
+        innerPath: String,
+        destination: File,
+        cancelled: () -> Boolean,
+        progress: ProgressListener,
+    ) = withContext(Dispatchers.IO) {
+        destination.parentFile?.mkdirs()
+        ZipFile(zipFile).use { zip ->
+            val wanted = innerPath.trim('/')
+            val entry = Collections.list(zip.entries()).firstOrNull { candidate ->
+                candidate.name.trim('/').trimStart('/') == wanted && !candidate.isDirectory
+            } ?: error("zip_invalid")
+            progress.onProgress(OperationProgress(OperationKind.EXTRACT, entry.name, 0, 1, 0L, entry.size.coerceAtLeast(0L)))
+            try {
+                zip.getInputStream(entry).use { input ->
+                    FileOutputStream(destination).use { output ->
+                        copyStreaming(input, output, cancelled) { done ->
+                            progress.onProgress(
+                                OperationProgress(
+                                    OperationKind.EXTRACT,
+                                    entry.name,
+                                    0,
+                                    1,
+                                    done,
+                                    entry.size.coerceAtLeast(0L),
+                                ),
+                            )
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                destination.delete()
+                if (isEncryptedZip(error)) error("zip_encrypted")
+                throw error
+            }
+            progress.onProgress(OperationProgress(OperationKind.EXTRACT, entry.name, 1, 1))
+        }
+    }
+
     private fun listDirectory(directory: File): List<FileItem> {
         val children = directory.listFiles() ?: return emptyList()
         return children.map { toItem(it) }
@@ -265,6 +340,11 @@ class LocalFileEngine : FileEngine {
     private fun listZip(location: BrowseLocation.Zip): List<FileItem> {
         val zipFile = File(location.zipPath)
         if (!zipFile.exists()) return emptyList()
+        when (probeZip(zipFile)) {
+            ZipProbe.ENCRYPTED -> error("zip_encrypted")
+            ZipProbe.INVALID -> error("zip_invalid")
+            ZipProbe.OK -> Unit
+        }
         val prefix = location.innerPath.trim('/').let { if (it.isEmpty()) "" else "$it/" }
         val seen = linkedMapOf<String, FileItem>()
         ZipFile(zipFile).use { zip ->
@@ -288,12 +368,17 @@ class LocalFileEngine : FileEngine {
                         extension = if (isDir && relative.contains('/')) "" else MimeTypes.extensionOf(childName),
                         canRead = true,
                         canWrite = false,
-                        isArchive = false,
+                        isArchive = !(isDir && (relative.contains('/') || entry.isDirectory)) && MimeTypes.isZip(childName),
                         mimeType = MimeTypes.of(childName, isDir && relative.contains('/')),
                         isVirtual = true,
                     )
                 } else if (relative.contains('/')) {
-                    seen[childName] = seen.getValue(childName).copy(isDirectory = true, size = 0L, extension = "")
+                    seen[childName] = seen.getValue(childName).copy(
+                        isDirectory = true,
+                        size = 0L,
+                        extension = "",
+                        isArchive = false,
+                    )
                 }
             }
         }
@@ -430,5 +515,34 @@ class LocalFileEngine : FileEngine {
 
     private fun checkCancelled(cancelled: () -> Boolean) {
         if (cancelled()) throw InterruptedException("cancelled")
+    }
+
+    private fun copyStreaming(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        cancelled: () -> Boolean,
+        onBytes: (Long) -> Unit = {},
+    ) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var done = 0L
+        while (true) {
+            checkCancelled(cancelled)
+            val read = input.read(buffer)
+            if (read <= 0) break
+            output.write(buffer, 0, read)
+            done += read
+            onBytes(done)
+        }
+    }
+
+    private fun relativeEntryName(entryName: String, prefix: String): String {
+        val name = entryName.trimStart('/')
+        val relative = if (prefix.isNotEmpty() && name.startsWith(prefix)) name.removePrefix(prefix) else name
+        return relative.ifBlank { name.substringAfterLast('/') }
+    }
+
+    private fun isEncryptedZip(error: Throwable): Boolean {
+        val text = generateSequence(error) { it.cause }.joinToString(" ") { it.message.orEmpty() }.lowercase()
+        return "encrypt" in text || "password" in text
     }
 }

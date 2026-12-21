@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import io.duox.filemanager.domain.model.BrowseLocation
 import io.duox.filemanager.domain.model.ConflictPolicy
 import io.duox.filemanager.domain.model.SortSpec
+import io.duox.filemanager.engine.ZipProbe
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +56,62 @@ class ZipEngineTest {
 
         val inner = engine.list(BrowseLocation.Zip(zip.absolutePath, "folder"), true, SortSpec(), "")
         assertThat(inner.map { it.name }).containsExactly("inner.txt")
+
+        val parent = io.duox.filemanager.domain.pane.PaneReducer.parentOf(
+            BrowseLocation.Zip(zip.absolutePath, "folder").displayPath,
+        )
+        assertThat(parent).isEqualTo(BrowseLocation.Zip(zip.absolutePath, "").displayPath)
+    }
+
+    @Test
+    fun nestedZipIsMarkedAsArchiveAndCanBeMaterialized() = runTest {
+        val innerZip = File(tmp.root, "inner.zip")
+        ZipOutputStream(innerZip.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("inside.txt"))
+            out.write("nested".toByteArray())
+            out.closeEntry()
+        }
+        val outer = File(tmp.root, "outer.zip")
+        ZipOutputStream(outer.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("RaskladkaU-Portable-0.1.0.zip"))
+            innerZip.inputStream().use { it.copyTo(out) }
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("installer/readme.txt"))
+            out.write("ok".toByteArray())
+            out.closeEntry()
+        }
+
+        val root = engine.list(BrowseLocation.Zip(outer.absolutePath, ""), true, SortSpec(), "")
+        val nested = root.first { it.name == "RaskladkaU-Portable-0.1.0.zip" }
+        assertThat(nested.isArchive).isTrue()
+        assertThat(nested.isVirtual).isTrue()
+        assertThat(root.first { it.name == "installer" }.isDirectory).isTrue()
+
+        val cache = File(tmp.root, "nested-cache.zip")
+        engine.materializeZipEntry(outer, "RaskladkaU-Portable-0.1.0.zip", cache)
+        assertThat(engine.probeZip(cache)).isEqualTo(ZipProbe.OK)
+        val nestedListing = engine.list(BrowseLocation.Zip(cache.absolutePath, ""), true, SortSpec(), "")
+        assertThat(nestedListing.map { it.name }).containsExactly("inside.txt")
+    }
+
+    @Test
+    fun extractSelectedEntryFromSubfolderUsesRelativeName() = runTest {
+        val zip = File(tmp.root, "pack.zip")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("publish/app.txt"))
+            out.write("payload".toByteArray())
+            out.closeEntry()
+        }
+        val dest = tmp.newFolder("out")
+        engine.extractZip(
+            zipFile = zip,
+            destinationDir = dest,
+            entries = listOf("publish/app.txt"),
+            stripPrefix = "publish",
+            policy = ConflictPolicy.OVERWRITE,
+        )
+        assertThat(File(dest, "app.txt").readText()).isEqualTo("payload")
+        assertThat(File(dest, "publish/app.txt").exists()).isFalse()
     }
 
     @Test

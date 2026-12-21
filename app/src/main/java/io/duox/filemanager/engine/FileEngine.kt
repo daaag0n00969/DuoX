@@ -76,6 +76,7 @@ interface FileEngine {
         zipFile: File,
         destinationDir: File,
         entries: List<String>? = null,
+        stripPrefix: String = "",
         policy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
         conflictHandler: ConflictHandler? = null,
         cancelled: () -> Boolean = { false },
@@ -99,4 +100,16 @@ interface FileEngine {
     fun readText(file: File, maxBytes: Long = 1_500_000L): String
 
     fun writeText(file: File, content: String)
+
+    fun probeZip(file: File): ZipProbe
+
+    suspend fun materializeZipEntry(
+        zipFile: File,
+        innerPath: String,
+        destination: File,
+        cancelled: () -> Boolean = { false },
+        progress: ProgressListener = ProgressListener {},
+    )
 }
+
+enum class ZipProbe { OK, ENCRYPTED, INVALID }

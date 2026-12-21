@@ -196,6 +196,10 @@
     <string name="open_failed">Нет приложения для открытия этого файла</string>
     <string name="share_failed">Не удалось поделиться этим файлом</string>
     <string name="zip_browse">Архив</string>
+    <string name="zip_encrypted">Этот ZIP зашифрован и не может быть открыт в DuoX.</string>
+    <string name="zip_invalid">Этот ZIP-архив повреждён или не читается.</string>
+    <string name="archive_unsupported">Этот формат архива не поддерживается. Откройте его в другом приложении.</string>
+    <string name="move_from_archive">Нельзя переместить файлы из архива. Используйте копирование или извлечение.</string>
     <string name="more_title">Другие действия</string>
     <string name="swap_panes">Поменять панели местами</string>
     <string name="copy_path">Копировать путь</string>

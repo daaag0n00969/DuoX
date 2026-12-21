@@ -23,7 +23,9 @@ import io.duox.filemanager.domain.pane.DualPaneState
 import io.duox.filemanager.domain.pane.PaneReducer
 import io.duox.filemanager.engine.ConflictHandler
 import io.duox.filemanager.engine.FileEngine
+import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.engine.Names
+import io.duox.filemanager.engine.ZipProbe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +59,13 @@ data class BrowserDialogs(
     val newMenu: Boolean = false,
 )
 
+sealed class OpenRequest {
+    data object Handled : OpenRequest()
+    data class Editor(val path: String) : OpenRequest()
+    data class External(val file: java.io.File) : OpenRequest()
+    data class UnsupportedArchive(val item: FileItem) : OpenRequest()
+}
+
 data class BrowserUiState(
     val panes: DualPaneState,
     val listings: Map<PaneId, PaneListing> = emptyMap(),
@@ -68,12 +77,14 @@ data class BrowserUiState(
     val message: String? = null,
     val dialogs: BrowserDialogs = BrowserDialogs(),
     val drawerOpen: Boolean = false,
+    val pendingOpen: String? = null,
 )
 
 class DualPaneViewModel(
     private val engine: FileEngine,
     private val storage: StorageLocator,
     private val bookmarks: BookmarkRepository,
+    private val archiveCacheDir: java.io.File,
 ) : ViewModel() {
 
     private val home = storage.primaryRoot().absolutePath
@@ -118,18 +129,99 @@ class DualPaneViewModel(
         refresh(paneId)
     }
 
-    fun openItem(item: FileItem, paneId: PaneId) {
+    fun openItem(item: FileItem, paneId: PaneId): OpenRequest {
         setActivePane(paneId)
         val tab = _state.value.panes.pane(paneId).activeTab
         if (tab.selection.isNotEmpty()) {
             toggleSelection(item.path, paneId)
+            return OpenRequest.Handled
+        }
+        return when {
+            item.isDirectory -> {
+                navigate(item.path, paneId)
+                OpenRequest.Handled
+            }
+            MimeTypes.isZip(item.name) || item.isArchive -> {
+                openZip(item, paneId)
+                OpenRequest.Handled
+            }
+            MimeTypes.isUnsupportedArchive(item.name) -> {
+                fail("archive_unsupported")
+                OpenRequest.UnsupportedArchive(item)
+            }
+            item.isVirtual -> {
+                openVirtualFile(item)
+                OpenRequest.Handled
+            }
+            MimeTypes.isText(item.name) -> OpenRequest.Editor(item.path)
+            else -> OpenRequest.External(java.io.File(item.path))
+        }
+    }
+
+    private fun openZip(item: FileItem, paneId: PaneId) {
+        if (!item.isVirtual) {
+            val file = java.io.File(item.path)
+            when (engine.probeZip(file)) {
+                ZipProbe.OK -> navigate(BrowseLocation.Zip(file.absolutePath, "").displayPath, paneId)
+                ZipProbe.ENCRYPTED -> fail("zip_encrypted")
+                ZipProbe.INVALID -> fail("zip_invalid")
+            }
             return
         }
-        when {
-            item.isDirectory -> navigate(item.path, paneId)
-            item.isArchive || item.path.contains("!/") && item.isDirectory -> navigate(item.path, paneId)
-            else -> Unit
+        val location = BrowseLocation.parse(item.path) as? BrowseLocation.Zip ?: return fail("zip_invalid")
+        val cacheFile = nestedCacheFile(location)
+        runOperation(OperationKind.EXTRACT) {
+            engine.materializeZipEntry(
+                zipFile = java.io.File(location.zipPath),
+                innerPath = location.innerPath,
+                destination = cacheFile,
+                cancelled = { operationCancelled },
+                progress = { publishProgress(it) },
+            )
+            when (engine.probeZip(cacheFile)) {
+                ZipProbe.OK -> Unit
+                ZipProbe.ENCRYPTED -> error("zip_encrypted")
+                ZipProbe.INVALID -> error("zip_invalid")
+            }
         }
+        viewModelScope.launch {
+            operationJob?.join()
+            if (cacheFile.exists() && engine.probeZip(cacheFile) == ZipProbe.OK) {
+                navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
+            }
+        }
+    }
+
+    private fun openVirtualFile(item: FileItem) {
+        val location = BrowseLocation.parse(item.path) as? BrowseLocation.Zip ?: return fail("zip_invalid")
+        val cacheFile = nestedCacheFile(location)
+        runOperation(OperationKind.EXTRACT) {
+            engine.materializeZipEntry(
+                zipFile = java.io.File(location.zipPath),
+                innerPath = location.innerPath,
+                destination = cacheFile,
+                cancelled = { operationCancelled },
+                progress = { publishProgress(it) },
+            )
+        }
+        viewModelScope.launch {
+            operationJob?.join()
+            if (!cacheFile.exists()) return@launch
+            _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
+        }
+    }
+
+    fun consumePendingOpen(): String? {
+        val path = _state.value.pendingOpen
+        if (path != null) _state.update { it.copy(pendingOpen = null) }
+        return path
+    }
+
+    private fun nestedCacheFile(location: BrowseLocation.Zip): java.io.File {
+        archiveCacheDir.mkdirs()
+        val key = (location.zipPath + "!" + location.innerPath).hashCode().toUInt().toString(16)
+        val safeName = location.innerPath.substringAfterLast('/').ifBlank { "entry" }
+        return java.io.File(archiveCacheDir, "$key-$safeName")
     }
 
     fun goBack() = mutateActive { PaneReducer.goBack(it, it.activePane) }
@@ -304,19 +396,47 @@ class DualPaneViewModel(
     }
 
     fun extractSelected(toOtherPane: Boolean, subfolder: Boolean) {
-        val zip = selectedItems().firstOrNull { it.isArchive }?.let { File(it.path.substringBefore("!/")) }
-            ?: currentZipFile()
-            ?: return fail("zip_only")
+        val selected = selectedItems()
+        val nested = selected.singleOrNull()?.takeIf { MimeTypes.isZip(it.name) && it.isVirtual }
         val destBase = if (toOtherPane) otherWritableDir() else writableDir()
         val dest = destBase ?: return fail("need_other_pane")
-        val target = if (subfolder) File(dest, zip.nameWithoutExtension) else dest
         showDialog { it.copy(extract = false) }
+        if (nested != null) {
+            val location = BrowseLocation.parse(nested.path) as? BrowseLocation.Zip ?: return fail("zip_invalid")
+            val cacheFile = nestedCacheFile(location)
+            val target = if (subfolder) File(dest, nested.name.substringBeforeLast('.')) else dest
+            runOperation(OperationKind.EXTRACT) {
+                engine.materializeZipEntry(
+                    zipFile = File(location.zipPath),
+                    innerPath = location.innerPath,
+                    destination = cacheFile,
+                    cancelled = { operationCancelled },
+                    progress = { publishProgress(it) },
+                )
+                engine.extractZip(
+                    zipFile = cacheFile,
+                    destinationDir = target,
+                    policy = ConflictPolicy.ASK,
+                    conflictHandler = conflictHandler(),
+                    cancelled = { operationCancelled },
+                    progress = { publishProgress(it) },
+                )
+            }
+            return
+        }
+        val zip = selected.firstOrNull { it.isArchive && !it.isVirtual }?.let { File(it.path) }
+            ?: currentZipFile()
+            ?: return fail("zip_only")
+        val target = if (subfolder) File(dest, zip.nameWithoutExtension) else dest
+        val location = BrowseLocation.parse(_state.value.panes.active.activeTab.location)
+        val strip = (location as? BrowseLocation.Zip)?.innerPath.orEmpty()
         val entries = selectedZipEntries()
         runOperation(OperationKind.EXTRACT) {
             engine.extractZip(
                 zipFile = zip,
                 destinationDir = target,
                 entries = entries,
+                stripPrefix = if (entries == null) strip else "",
                 policy = ConflictPolicy.ASK,
                 conflictHandler = conflictHandler(),
                 cancelled = { operationCancelled },
@@ -377,9 +497,29 @@ class DualPaneViewModel(
     fun currentWritablePath(): String? = writableDir()?.absolutePath
 
     private fun transfer(move: Boolean) {
-        val sources = selectedFiles()
-        if (sources.isEmpty()) return fail("need_selection")
+        val selected = selectedItems()
+        if (selected.isEmpty()) return fail("need_selection")
         val dest = otherWritableDir() ?: return fail("need_other_pane")
+        if (selected.any { it.isVirtual }) {
+            if (move) return fail("move_from_archive")
+            val location = BrowseLocation.parse(_state.value.panes.active.activeTab.location) as? BrowseLocation.Zip
+                ?: return fail("zip_only")
+            val entries = selected.mapNotNull { (BrowseLocation.parse(it.path) as? BrowseLocation.Zip)?.innerPath }
+            runOperation(OperationKind.EXTRACT) {
+                engine.extractZip(
+                    zipFile = File(location.zipPath),
+                    destinationDir = dest,
+                    entries = entries,
+                    stripPrefix = location.innerPath,
+                    policy = ConflictPolicy.ASK,
+                    conflictHandler = conflictHandler(),
+                    cancelled = { operationCancelled },
+                    progress = { publishProgress(it) },
+                )
+            }
+            return
+        }
+        val sources = selected.map { File(it.path) }
         val kind = if (move) OperationKind.MOVE else OperationKind.COPY
         runOperation(kind) {
             val handler = conflictHandler()
@@ -470,10 +610,11 @@ class DualPaneViewModel(
             engine: FileEngine,
             storage: StorageLocator,
             bookmarks: BookmarkRepository,
+            archiveCacheDir: java.io.File,
         ) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                DualPaneViewModel(engine, storage, bookmarks) as T
+                DualPaneViewModel(engine, storage, bookmarks, archiveCacheDir) as T
         }
     }
 }

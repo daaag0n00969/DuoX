@@ -141,7 +141,7 @@ fun PaneView(
                 }
                 listing.error != null -> {
                     Text(
-                        stringResource(R.string.error_list),
+                        listingErrorText(listing.error),
                         modifier = Modifier.align(Alignment.Center).padding(16.dp),
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -329,6 +329,13 @@ private fun Breadcrumbs(location: String, compact: Boolean, onClick: (String) ->
             }
         }
     }
+}
+
+@Composable
+private fun listingErrorText(error: String?): String = when (error) {
+    "zip_encrypted" -> stringResource(R.string.zip_encrypted)
+    "zip_invalid" -> stringResource(R.string.zip_invalid)
+    else -> stringResource(R.string.error_list)
 }
 
 private data class Crumb(val label: String, val path: String)

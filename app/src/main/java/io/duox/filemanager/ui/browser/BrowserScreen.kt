@@ -51,6 +51,7 @@ import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.ui.common.formatSize
 import io.duox.filemanager.viewmodel.BrowserUiState
 import io.duox.filemanager.viewmodel.DualPaneViewModel
+import io.duox.filemanager.viewmodel.OpenRequest
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -79,6 +80,14 @@ fun BrowserScreen(
     LaunchedEffect(drawerState.currentValue) {
         viewModel.setDrawer(drawerState.isOpen)
     }
+    LaunchedEffect(state.pendingOpen) {
+        val path = viewModel.consumePendingOpen() ?: return@LaunchedEffect
+        val file = File(path)
+        if (MimeTypes.isText(file.name)) onOpenEditor(path)
+        else if (!opener.openWith(file)) {
+            Toast.makeText(context, resources.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+        }
+    }
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
         val text = when (message) {
@@ -90,6 +99,10 @@ fun BrowserScreen(
             "done" -> resources.getString(R.string.operation_done)
             "transfer_overlap" -> resources.getString(R.string.transfer_overlap)
             "extract_archive_overlap" -> resources.getString(R.string.extract_archive_overlap)
+            "zip_encrypted" -> resources.getString(R.string.zip_encrypted)
+            "zip_invalid" -> resources.getString(R.string.zip_invalid)
+            "archive_unsupported" -> resources.getString(R.string.archive_unsupported)
+            "move_from_archive" -> resources.getString(R.string.move_from_archive)
             else -> resources.getString(R.string.operation_failed, message)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -228,6 +241,7 @@ private fun PaneHost(
     modifier: Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     PaneView(
         pane = state.panes.pane(paneId),
         listing = viewModel.listing(paneId),
@@ -282,7 +296,7 @@ private fun PaneHost(
             viewModel.setActivePane(paneId)
             viewModel.setFilter(value)
         },
-        onOpen = { item -> handleOpen(item, paneId, viewModel, opener, onOpenEditor, context) },
+        onOpen = { item -> handleOpen(item, paneId, viewModel, opener, onOpenEditor, context, resources) },
         onToggleSelect = { item -> viewModel.toggleSelection(item.path, paneId) },
         onLongPress = { item -> viewModel.toggleSelection(item.path, paneId) },
         modifier = modifier,
@@ -296,23 +310,21 @@ private fun handleOpen(
     opener: FileOpenHelper,
     onOpenEditor: (String) -> Unit,
     context: Context,
+    resources: android.content.res.Resources,
 ) {
-    viewModel.setActivePane(paneId)
-    val tab = viewModel.state.value.panes.pane(paneId).activeTab
-    if (tab.selection.isNotEmpty()) {
-        viewModel.toggleSelection(item.path, paneId)
-        return
-    }
-    when {
-        item.isDirectory -> viewModel.navigate(item.path, paneId)
-        item.isArchive -> viewModel.navigate(BrowseLocation.Zip(item.path, "").displayPath, paneId)
-        !item.isVirtual && MimeTypes.isText(item.name) -> onOpenEditor(item.path)
-        !item.isVirtual -> {
-            if (!opener.openWith(File(item.path))) {
-                Toast.makeText(context, context.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+    when (val request = viewModel.openItem(item, paneId)) {
+        OpenRequest.Handled -> Unit
+        is OpenRequest.Editor -> onOpenEditor(request.path)
+        is OpenRequest.External -> {
+            if (!opener.openWith(request.file)) {
+                Toast.makeText(context, resources.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
             }
         }
-        else -> Toast.makeText(context, context.getString(R.string.zip_browse), Toast.LENGTH_SHORT).show()
+        is OpenRequest.UnsupportedArchive -> {
+            if (!request.item.isVirtual) {
+                opener.openWith(File(request.item.path))
+            }
+        }
     }
 }
 

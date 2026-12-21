@@ -196,6 +196,10 @@
     <string name="open_failed">No app can open this file</string>
     <string name="share_failed">Could not share this file</string>
     <string name="zip_browse">Archive</string>
+    <string name="zip_encrypted">This ZIP is encrypted and cannot be opened in DuoX.</string>
+    <string name="zip_invalid">This ZIP archive is damaged or unreadable.</string>
+    <string name="archive_unsupported">This archive format is not supported. Open it with another app.</string>
+    <string name="move_from_archive">Files cannot be moved out of an archive. Use Copy or Extract.</string>
     <string name="more_title">More actions</string>
     <string name="swap_panes">Swap panes</string>
     <string name="copy_path">Copy path</string>
