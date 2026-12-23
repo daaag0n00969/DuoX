@@ -204,4 +204,44 @@
     <string name="swap_panes">Поменять панели местами</string>
     <string name="copy_path">Копировать путь</string>
     <string name="path_copied">Путь скопирован</string>
+
+    <!-- Yandex Disk -->
+    <string name="yandex_disk">Яндекс Диск</string>
+    <string name="yandex_disk_chip">Я.Диск</string>
+    <string name="yandex_not_connected">Не подключён</string>
+    <string name="yandex_manage">Аккаунт Яндекс Диска</string>
+    <string name="yandex_connected">Подключено к Яндекс Диску</string>
+    <string name="yandex_disconnected">Войдите, чтобы открыть Яндекс Диск в панели</string>
+    <string name="yandex_client_id">OAuth client ID</string>
+    <string name="yandex_debug_token">Отладочный OAuth-токен</string>
+    <string name="yandex_sign_in">Войти</string>
+    <string name="yandex_sign_in_yandex">Войти через Яндекс</string>
+    <string name="yandex_connect">Подключить</string>
+    <string name="yandex_sign_out">Выйти</string>
+    <string name="yandex_use_token">Использовать токен</string>
+    <string name="yandex_create_client_id">Создать Client ID в Яндексе</string>
+    <string name="yandex_get_polygon_token">Получить токен на Полигоне</string>
+    <string name="yandex_scopes_hint">Права: cloud_api:disk.read, cloud_api:disk.write, cloud_api:disk.info</string>
+    <string name="yandex_redirect_copied">Redirect URI скопирован</string>
+    <string name="yandex_open">Открыть Яндекс Диск</string>
+    <string name="yandex_quota">Занято %1$s из %2$s</string>
+    <string name="yandex_oauth_hint">Используется OAuth 2.0 с PKCE. Можно вставить отладочный токен, чтобы сразу проверить работу. Токены хранятся на устройстве в зашифрованном виде.</string>
+    <string name="yandex_oauth_steps">1) «Создать Client ID в Яндексе» → выбрать «Для доступа к API или отладки». 2) Добавить 3 доступа Диска (cloud_api:disk.read, cloud_api:disk.write, cloud_api:disk.info). 3) Вставить Client ID → «Войти через Яндекс» → скопировать код с экрана Яндекса и вставить сюда.</string>
+    <string name="yandex_code_label">Код подтверждения от Яндекса</string>
+    <string name="yandex_confirm_code">Подтвердить код</string>
+    <string name="yandex_code_empty">Введите код подтверждения от Яндекса</string>
+    <string name="yandex_session_missing">Сессия входа истекла. Нажмите «Войти через Яндекс» ещё раз.</string>
+    <string name="yandex_code_rejected">Яндекс отклонил код. Проверьте код и повторите вход.</string>
+    <string name="yandex_missing_client_id">Укажите OAuth client ID Яндекса или вставьте отладочный токен</string>
+    <string name="cloud_auth">Сессия Яндекс Диска истекла. Подключите аккаунт снова.</string>
+    <string name="cloud_not_connected">Подключите Яндекс Диск, чтобы открыть эту папку</string>
+    <string name="cloud_offline">Нет сети. Проверьте интернет и повторите попытку.</string>
+    <string name="cloud_too_large">Файл слишком большой для Яндекс Диска</string>
+    <string name="cloud_no_space">На Яндекс Диске недостаточно свободного места</string>
+    <string name="cloud_rate_limit">Яндекс Диск перегружен. Повторите попытку чуть позже.</string>
+    <string name="cloud_not_found">Этот объект на Яндекс Диске не найден</string>
+    <string name="operation_bytes">%1$s / %2$s</string>
+    <string name="drop_title">Перенос в другую панель</string>
+    <string name="drop_message">Скопировать или переместить %1$d элемент(ов) в другую панель?</string>
+    <string name="drop_on_other_pane">Отпустите здесь для другой панели</string>
 </resources>

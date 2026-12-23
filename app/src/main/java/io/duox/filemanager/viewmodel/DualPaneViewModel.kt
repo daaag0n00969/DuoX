@@ -1,10 +1,13 @@
 package io.duox.filemanager.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.duox.filemanager.data.BookmarkRepository
 import io.duox.filemanager.data.StorageLocator
+import io.duox.filemanager.data.YandexAccountState
+import io.duox.filemanager.data.YandexAccountStore
 import io.duox.filemanager.domain.model.AppSettings
 import io.duox.filemanager.domain.model.BatchRenameSpec
 import io.duox.filemanager.domain.model.Bookmark
@@ -19,13 +22,18 @@ import io.duox.filemanager.domain.model.PaneId
 import io.duox.filemanager.domain.model.QuickAccessItem
 import io.duox.filemanager.domain.model.SortSpec
 import io.duox.filemanager.domain.model.StorageVolume
+import io.duox.filemanager.domain.model.VfsPath
 import io.duox.filemanager.domain.pane.DualPaneState
 import io.duox.filemanager.domain.pane.PaneReducer
 import io.duox.filemanager.engine.ConflictHandler
 import io.duox.filemanager.engine.FileEngine
 import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.engine.Names
+import io.duox.filemanager.engine.TransferEngine
 import io.duox.filemanager.engine.ZipProbe
+import io.duox.filemanager.engine.vfs.FileSystemProvider
+import io.duox.filemanager.engine.vfs.VfsBrowser
+import io.duox.filemanager.engine.yandex.CloudErrors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +65,8 @@ data class BrowserDialogs(
     val more: Boolean = false,
     val sort: Boolean = false,
     val newMenu: Boolean = false,
+    val yandex: Boolean = false,
+    val dropAction: Boolean = false,
 )
 
 sealed class OpenRequest {
@@ -65,6 +75,12 @@ sealed class OpenRequest {
     data class External(val file: java.io.File) : OpenRequest()
     data class UnsupportedArchive(val item: FileItem) : OpenRequest()
 }
+
+data class DropRequest(
+    val sourcePane: PaneId,
+    val destinationPane: PaneId,
+    val paths: List<String>,
+)
 
 data class BrowserUiState(
     val panes: DualPaneState,
@@ -78,6 +94,9 @@ data class BrowserUiState(
     val dialogs: BrowserDialogs = BrowserDialogs(),
     val drawerOpen: Boolean = false,
     val pendingOpen: String? = null,
+    val yandex: YandexAccountState = YandexAccountState(),
+    val pendingDrop: DropRequest? = null,
+    val oauthUrl: String? = null,
 )
 
 class DualPaneViewModel(
@@ -85,6 +104,10 @@ class DualPaneViewModel(
     private val storage: StorageLocator,
     private val bookmarks: BookmarkRepository,
     private val archiveCacheDir: java.io.File,
+    private val vfsBrowser: VfsBrowser,
+    private val transferEngine: TransferEngine,
+    private val yandex: YandexAccountStore,
+    private val cloudOpenCacheDir: java.io.File,
 ) : ViewModel() {
 
     private val home = storage.primaryRoot().absolutePath
@@ -93,6 +116,7 @@ class DualPaneViewModel(
             panes = PaneReducer.initial(home, home),
             volumes = storage.volumes(),
             quickAccess = storage.quickAccess(),
+            yandex = yandex.state.value,
         ),
     )
     val state: StateFlow<BrowserUiState> = _state
@@ -108,7 +132,15 @@ class DualPaneViewModel(
                 _state.update { it.copy(bookmarks = items) }
             }
         }
+        viewModelScope.launch {
+            yandex.state.collect { account ->
+                _state.update { it.copy(yandex = account) }
+            }
+        }
         refreshAll()
+        if (yandex.state.value.connected) {
+            viewModelScope.launch(Dispatchers.IO) { yandex.refreshQuota() }
+        }
     }
 
     fun applySettings(settings: AppSettings) {
@@ -119,6 +151,11 @@ class DualPaneViewModel(
 
     fun setDrawer(open: Boolean) = _state.update { it.copy(drawerOpen = open) }
     fun consumeMessage() = _state.update { it.copy(message = null) }
+    fun consumeOauthUrl(): String? {
+        val url = _state.value.oauthUrl
+        if (url != null) _state.update { it.copy(oauthUrl = null) }
+        return url
+    }
 
     fun setActivePane(id: PaneId) {
         _state.update { it.copy(panes = PaneReducer.setActivePane(it.panes, id)) }
@@ -129,6 +166,15 @@ class DualPaneViewModel(
         refresh(paneId)
     }
 
+    fun openYandexDisk(paneId: PaneId = _state.value.panes.activePane) {
+        if (!_state.value.yandex.connected) {
+            showDialog { it.copy(yandex = true) }
+            return
+        }
+        navigate(BrowseLocation.Cloud(VfsPath.DEFAULT_CLOUD_ACCOUNT, "/").displayPath, paneId)
+        viewModelScope.launch(Dispatchers.IO) { yandex.refreshQuota() }
+    }
+
     fun openItem(item: FileItem, paneId: PaneId): OpenRequest {
         setActivePane(paneId)
         val tab = _state.value.panes.pane(paneId).activeTab
@@ -136,9 +182,14 @@ class DualPaneViewModel(
             toggleSelection(item.path, paneId)
             return OpenRequest.Handled
         }
+        val cloud = BrowseLocation.parse(item.path) as? BrowseLocation.Cloud
         return when {
             item.isDirectory -> {
                 navigate(item.path, paneId)
+                OpenRequest.Handled
+            }
+            cloud != null -> {
+                openCloudFile(item, paneId)
                 OpenRequest.Handled
             }
             MimeTypes.isZip(item.name) || item.isArchive -> {
@@ -156,6 +207,40 @@ class DualPaneViewModel(
             MimeTypes.isText(item.name) -> OpenRequest.Editor(item.path)
             else -> OpenRequest.External(java.io.File(item.path))
         }
+    }
+
+    private fun openCloudFile(item: FileItem, paneId: PaneId) {
+        val provider = cloudProvider() ?: return fail(CloudErrors.NOT_CONNECTED)
+        val cacheFile = cloudCacheFile(item)
+        runOperation(OperationKind.COPY) {
+            provider.downloadTo(
+                path = VfsPath.parse(item.path),
+                destination = cacheFile,
+                cancelled = { operationCancelled },
+                progress = { done, total ->
+                    publishProgress(OperationProgress(OperationKind.COPY, item.name, 0, 1, done, total))
+                },
+            )
+        }
+        viewModelScope.launch {
+            operationJob?.join()
+            if (!cacheFile.exists()) return@launch
+            if (MimeTypes.isZip(item.name)) {
+                when (engine.probeZip(cacheFile)) {
+                    ZipProbe.OK -> navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
+                    ZipProbe.ENCRYPTED -> fail("zip_encrypted")
+                    ZipProbe.INVALID -> fail("zip_invalid")
+                }
+            } else {
+                _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
+            }
+        }
+    }
+
+    private fun cloudCacheFile(item: FileItem): File {
+        cloudOpenCacheDir.mkdirs()
+        val key = item.path.hashCode().toUInt().toString(16)
+        return File(cloudOpenCacheDir, "$key-${item.name}")
     }
 
     private fun openZip(item: FileItem, paneId: PaneId) {
@@ -302,7 +387,7 @@ class DualPaneViewModel(
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    engine.list(BrowseLocation.parse(tab.location), settings.showHidden, tab.sort, tab.filter)
+                    vfsBrowser.list(BrowseLocation.parse(tab.location), settings.showHidden, tab.sort, tab.filter)
                 }
             }
             _state.update { current ->
@@ -320,13 +405,25 @@ class DualPaneViewModel(
     }
 
     fun createFolder(name: String) {
-        val parent = writableDir() ?: return fail("need_other_pane")
-        runCatching { engine.createFolder(parent, name) }
-            .onSuccess {
+        val parent = writableLocation() ?: return fail("need_other_pane")
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (parent) {
+                        is VfsPath.Local -> engine.createFolder(File(parent.path), name)
+                        is VfsPath.Cloud -> {
+                            require(Names.isValid(name)) { "invalid_name" }
+                            cloudProvider()?.mkdir(parent.child(name.trim())) ?: error(CloudErrors.NOT_CONNECTED)
+                        }
+                        is VfsPath.ZipEntry -> error("need_other_pane")
+                    }
+                }
+            }
+            result.onSuccess {
                 showDialog { it.copy(createFolder = false) }
                 refreshAll()
-            }
-            .onFailure { fail(it.message ?: "invalid_name") }
+            }.onFailure { fail(it.message ?: "invalid_name") }
+        }
     }
 
     fun createFile(name: String) {
@@ -340,15 +437,25 @@ class DualPaneViewModel(
     }
 
     fun rename(name: String) {
-        val selected = selectedFiles()
+        val selected = selectedItems()
         if (selected.size != 1) return fail("need_selection")
-        runCatching { engine.rename(selected.first(), name) }
-            .onSuccess {
+        val item = selected.first()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (val path = VfsPath.parse(item.path)) {
+                        is VfsPath.Local -> engine.rename(File(path.path), name)
+                        is VfsPath.Cloud -> cloudProvider()?.rename(path, name) ?: error(CloudErrors.NOT_CONNECTED)
+                        is VfsPath.ZipEntry -> error("zip_only")
+                    }
+                }
+            }
+            result.onSuccess {
                 showDialog { it.copy(rename = false) }
                 clearSelection()
                 refreshAll()
-            }
-            .onFailure { fail(it.message ?: "invalid_name") }
+            }.onFailure { fail(it.message ?: "invalid_name") }
+        }
     }
 
     fun batchRename(spec: BatchRenameSpec) {
@@ -373,8 +480,20 @@ class DualPaneViewModel(
     }
 
     fun confirmDelete() {
-        val targets = selectedFiles()
+        val items = selectedItems()
         showDialog { it.copy(delete = false) }
+        if (items.any { BrowseLocation.parse(it.path) is BrowseLocation.Cloud }) {
+            val provider = cloudProvider() ?: return fail(CloudErrors.NOT_CONNECTED)
+            runOperation(OperationKind.DELETE) {
+                items.forEachIndexed { index, item ->
+                    if (operationCancelled) throw InterruptedException("cancelled")
+                    publishProgress(OperationProgress(OperationKind.DELETE, item.name, index, items.size))
+                    provider.delete(VfsPath.parse(item.path))
+                }
+            }
+            return
+        }
+        val targets = selectedFiles()
         runOperation(OperationKind.DELETE) {
             engine.delete(targets, cancelled = { operationCancelled }, progress = { publishProgress(it) })
         }
@@ -382,6 +501,33 @@ class DualPaneViewModel(
 
     fun copyToOther() = transfer(move = false)
     fun moveToOther() = transfer(move = true)
+
+    fun requestDrop(sourcePane: PaneId, destinationPane: PaneId, draggedPath: String) {
+        if (sourcePane == destinationPane) return
+        val tab = _state.value.panes.pane(sourcePane).activeTab
+        val paths = if (draggedPath in tab.selection && tab.selection.isNotEmpty()) {
+            tab.selection.toList()
+        } else {
+            listOf(draggedPath)
+        }
+        _state.update {
+            it.copy(
+                pendingDrop = DropRequest(sourcePane, destinationPane, paths),
+                dialogs = it.dialogs.copy(dropAction = true),
+            )
+        }
+    }
+
+    fun confirmDrop(move: Boolean) {
+        val drop = _state.value.pendingDrop ?: return
+        showDialog { it.copy(dropAction = false) }
+        _state.update { it.copy(pendingDrop = null) }
+        transferBetween(drop.sourcePane, drop.destinationPane, drop.paths, move)
+    }
+
+    fun cancelDrop() {
+        _state.update { it.copy(pendingDrop = null, dialogs = it.dialogs.copy(dropAction = false)) }
+    }
 
     fun compressSelected(name: String) {
         val sources = selectedFiles()
@@ -447,6 +593,22 @@ class DualPaneViewModel(
 
     fun openProperties() {
         val item = selectedItems().firstOrNull() ?: listing(_state.value.panes.activePane).items.firstOrNull() ?: return
+        if (BrowseLocation.parse(item.path) is BrowseLocation.Cloud) {
+            val props = FileProperties(
+                path = item.path,
+                name = item.name,
+                isDirectory = item.isDirectory,
+                size = if (item.isDirectory) null else item.size,
+                lastModified = item.lastModified,
+                canRead = item.canRead,
+                canWrite = item.canWrite,
+                canExecute = false,
+                mimeType = item.mimeType,
+                sha256 = null,
+            )
+            showDialog { it.copy(properties = props, propertiesSize = props.size, propertiesHash = null, more = false) }
+            return
+        }
         val file = File(item.path.substringBefore("!/"))
         val props = engine.properties(if (item.isVirtual) file else File(item.path))
         showDialog { it.copy(properties = props.copy(path = item.path, name = item.name), propertiesSize = props.size, propertiesHash = null, more = false) }
@@ -484,6 +646,87 @@ class DualPaneViewModel(
         viewModelScope.launch { bookmarks.unpin(path) }
     }
 
+    fun startYandexLogin(clientId: String) {
+        runCatching { yandex.beginLogin(clientId) }
+            .onSuccess { session ->
+                yandex.setClientId(clientId)
+                _state.update { it.copy(oauthUrl = session.authorizeUrl, yandex = yandex.state.value) }
+            }
+            .onFailure { fail(it.message ?: "missing_client_id") }
+    }
+
+    fun confirmYandexCode(code: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { yandex.confirmVerificationCode(code) }
+            }
+            result.onSuccess { ok ->
+                if (ok) {
+                    withContext(Dispatchers.IO) { yandex.refreshQuota() }
+                    _state.update { it.copy(dialogs = it.dialogs.copy(yandex = false), message = "done") }
+                    openYandexDisk()
+                } else {
+                    fail("yandex_session_missing")
+                }
+            }.onFailure { error ->
+                fail(
+                    when (error.message) {
+                        "yandex_code_empty", "yandex_session_missing" -> error.message!!
+                        else -> "yandex_code_rejected"
+                    },
+                )
+            }
+        }
+    }
+
+    fun cancelYandexLogin() {
+        yandex.cancelPendingLogin()
+        showDialog { it.copy(yandex = false) }
+    }
+
+    fun saveYandexClientId(clientId: String) {
+        yandex.setClientId(clientId)
+    }
+
+    fun saveYandexDebugToken(token: String) {
+        runCatching { yandex.saveDebugToken(token) }
+            .onSuccess {
+                showDialog { it.copy(yandex = false) }
+                viewModelScope.launch(Dispatchers.IO) { yandex.refreshQuota() }
+                openYandexDisk()
+            }
+            .onFailure { fail(it.message ?: CloudErrors.AUTH) }
+    }
+
+    fun signOutYandex() {
+        yandex.signOut()
+        refreshAll()
+    }
+
+    fun handleOauthCallback(uri: Uri) {
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            fail(CloudErrors.AUTH)
+            return
+        }
+        val code = uri.getQueryParameter("code") ?: return
+        val state = uri.getQueryParameter("state").orEmpty()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { yandex.completeLogin(code, state) }
+            }
+            result.onSuccess { ok ->
+                if (ok) {
+                    withContext(Dispatchers.IO) { yandex.refreshQuota() }
+                    _state.update { it.copy(dialogs = it.dialogs.copy(yandex = false), message = "done") }
+                    openYandexDisk()
+                } else {
+                    fail(CloudErrors.AUTH)
+                }
+            }.onFailure { fail(it.message ?: CloudErrors.AUTH) }
+        }
+    }
+
     fun selectedItems(): List<FileItem> {
         val pane = _state.value.panes.activePane
         val selection = _state.value.panes.pane(pane).activeTab.selection
@@ -497,18 +740,27 @@ class DualPaneViewModel(
     fun currentWritablePath(): String? = writableDir()?.absolutePath
 
     private fun transfer(move: Boolean) {
+        val pane = _state.value.panes.activePane
+        val other = if (pane == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
         val selected = selectedItems()
         if (selected.isEmpty()) return fail("need_selection")
-        val dest = otherWritableDir() ?: return fail("need_other_pane")
-        if (selected.any { it.isVirtual }) {
+        transferBetween(pane, other, selected.map { it.path }, move)
+    }
+
+    private fun transferBetween(sourcePane: PaneId, destPane: PaneId, paths: List<String>, move: Boolean) {
+        val items = listing(sourcePane).items.filter { it.path in paths }
+        if (items.isEmpty()) return fail("need_selection")
+        val dest = writableLocation(destPane) ?: return fail("need_other_pane")
+        if (items.any { it.isVirtual }) {
             if (move) return fail("move_from_archive")
-            val location = BrowseLocation.parse(_state.value.panes.active.activeTab.location) as? BrowseLocation.Zip
+            val location = BrowseLocation.parse(_state.value.panes.pane(sourcePane).activeTab.location) as? BrowseLocation.Zip
                 ?: return fail("zip_only")
-            val entries = selected.mapNotNull { (BrowseLocation.parse(it.path) as? BrowseLocation.Zip)?.innerPath }
+            val localDest = dest as? VfsPath.Local ?: return fail("need_other_pane")
+            val entries = items.mapNotNull { (BrowseLocation.parse(it.path) as? BrowseLocation.Zip)?.innerPath }
             runOperation(OperationKind.EXTRACT) {
                 engine.extractZip(
                     zipFile = File(location.zipPath),
-                    destinationDir = dest,
+                    destinationDir = File(localDest.path),
                     entries = entries,
                     stripPrefix = location.innerPath,
                     policy = ConflictPolicy.ASK,
@@ -519,14 +771,14 @@ class DualPaneViewModel(
             }
             return
         }
-        val sources = selected.map { File(it.path) }
+        val sources = items.map { VfsPath.parse(it.path) }
         val kind = if (move) OperationKind.MOVE else OperationKind.COPY
         runOperation(kind) {
             val handler = conflictHandler()
             if (move) {
-                engine.move(sources, dest, ConflictPolicy.ASK, handler, { operationCancelled }, { publishProgress(it) })
+                transferEngine.move(sources, dest, ConflictPolicy.ASK, handler, { operationCancelled }, { publishProgress(it) })
             } else {
-                engine.copy(sources, dest, ConflictPolicy.ASK, handler, { operationCancelled }, { publishProgress(it) })
+                transferEngine.copy(sources, dest, ConflictPolicy.ASK, handler, { operationCancelled }, { publishProgress(it) })
             }
         }
     }
@@ -550,6 +802,9 @@ class DualPaneViewModel(
             }
             clearSelection()
             refreshAll()
+            if (_state.value.yandex.connected) {
+                withContext(Dispatchers.IO) { yandex.refreshQuota() }
+            }
         }
     }
 
@@ -568,7 +823,8 @@ class DualPaneViewModel(
     }
 
     private fun selectedFiles(): List<File> =
-        selectedItems().filter { !it.isVirtual }.map { File(it.path) }
+        selectedItems().filter { !it.isVirtual && BrowseLocation.parse(it.path) is BrowseLocation.Directory }
+            .map { File(it.path) }
 
     private fun selectedZipEntries(): List<String>? {
         val location = BrowseLocation.parse(_state.value.panes.active.activeTab.location)
@@ -585,15 +841,23 @@ class DualPaneViewModel(
         return (location as? BrowseLocation.Zip)?.let { File(it.zipPath) }
     }
 
-    private fun writableDir(): File? {
-        val location = BrowseLocation.parse(_state.value.panes.active.activeTab.location)
-        return (location as? BrowseLocation.Directory)?.let { File(it.path) }?.takeIf { it.exists() }
-    }
+    private fun writableDir(): File? = (writableLocation() as? VfsPath.Local)?.let { File(it.path) }?.takeIf { it.exists() }
 
     private fun otherWritableDir(): File? {
-        val location = BrowseLocation.parse(_state.value.panes.inactive.activeTab.location)
-        return (location as? BrowseLocation.Directory)?.let { File(it.path) }?.takeIf { it.exists() }
+        val other = if (_state.value.panes.activePane == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
+        return (writableLocation(other) as? VfsPath.Local)?.let { File(it.path) }?.takeIf { it.exists() }
     }
+
+    private fun writableLocation(paneId: PaneId = _state.value.panes.activePane): VfsPath? {
+        val location = BrowseLocation.parse(_state.value.panes.pane(paneId).activeTab.location)
+        return when (location) {
+            is BrowseLocation.Directory -> File(location.path).takeIf { it.exists() }?.let { VfsPath.Local(it.absolutePath) }
+            is BrowseLocation.Cloud -> VfsPath.Cloud(location.accountId, location.path)
+            is BrowseLocation.Zip -> null
+        }
+    }
+
+    private fun cloudProvider(): FileSystemProvider? = yandex.provider()
 
     private fun mutateActive(block: (DualPaneState) -> DualPaneState) {
         val pane = _state.value.panes.activePane
@@ -611,10 +875,23 @@ class DualPaneViewModel(
             storage: StorageLocator,
             bookmarks: BookmarkRepository,
             archiveCacheDir: java.io.File,
+            vfsBrowser: VfsBrowser,
+            transferEngine: TransferEngine,
+            yandex: YandexAccountStore,
+            cloudOpenCacheDir: java.io.File,
         ) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                DualPaneViewModel(engine, storage, bookmarks, archiveCacheDir) as T
+                DualPaneViewModel(
+                    engine,
+                    storage,
+                    bookmarks,
+                    archiveCacheDir,
+                    vfsBrowser,
+                    transferEngine,
+                    yandex,
+                    cloudOpenCacheDir,
+                ) as T
         }
     }
 }

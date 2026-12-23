@@ -160,6 +160,9 @@ object PaneReducer {
                     BrowseLocation.Zip(parsed.zipPath, parentInner).displayPath
                 }
             }
+            is BrowseLocation.Cloud -> {
+                io.duox.filemanager.domain.model.VfsPath.Cloud(parsed.accountId, parsed.path).parent()?.displayPath
+            }
         }
     }
 
@@ -169,6 +172,10 @@ object PaneReducer {
             is BrowseLocation.Zip -> {
                 if (parsed.innerPath.isBlank()) File(parsed.zipPath).name
                 else parsed.innerPath.substringAfterLast('/')
+            }
+            is BrowseLocation.Cloud -> {
+                val path = io.duox.filemanager.domain.model.VfsPath.normalizeCloudPath(parsed.path)
+                if (path == "/") "Yandex Disk" else path.substringAfterLast('/')
             }
         }
     }

@@ -3,15 +3,27 @@ package io.duox.filemanager.ui.browser
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -73,6 +85,9 @@ fun BrowserScreen(
     val compactHeight = configuration.screenHeightDp < 500
     val drawerState = rememberDrawerState(if (state.drawerOpen) DrawerValue.Open else DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val dragController = remember { PaneDragController() }
+    val drag = dragController.session
+    val cloudLabel = stringResource(R.string.yandex_disk)
 
     LaunchedEffect(state.drawerOpen) {
         if (state.drawerOpen) drawerState.open() else drawerState.close()
@@ -86,6 +101,14 @@ fun BrowserScreen(
         if (MimeTypes.isText(file.name)) onOpenEditor(path)
         else if (!opener.openWith(file)) {
             Toast.makeText(context, resources.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(state.oauthUrl) {
+        val url = viewModel.consumeOauthUrl() ?: return@LaunchedEffect
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            Toast.makeText(context, resources.getString(R.string.cloud_auth), Toast.LENGTH_SHORT).show()
         }
     }
     LaunchedEffect(state.message) {
@@ -103,6 +126,17 @@ fun BrowserScreen(
             "zip_invalid" -> resources.getString(R.string.zip_invalid)
             "archive_unsupported" -> resources.getString(R.string.archive_unsupported)
             "move_from_archive" -> resources.getString(R.string.move_from_archive)
+            "cloud_auth" -> resources.getString(R.string.cloud_auth)
+            "cloud_not_connected" -> resources.getString(R.string.cloud_not_connected)
+            "cloud_offline" -> resources.getString(R.string.cloud_offline)
+            "cloud_too_large" -> resources.getString(R.string.cloud_too_large)
+            "cloud_no_space" -> resources.getString(R.string.cloud_no_space)
+            "cloud_rate_limit" -> resources.getString(R.string.cloud_rate_limit)
+            "cloud_not_found" -> resources.getString(R.string.cloud_not_found)
+            "missing_client_id" -> resources.getString(R.string.yandex_missing_client_id)
+            "yandex_code_empty" -> resources.getString(R.string.yandex_code_empty)
+            "yandex_session_missing" -> resources.getString(R.string.yandex_session_missing)
+            "yandex_code_rejected" -> resources.getString(R.string.yandex_code_rejected)
             else -> resources.getString(R.string.operation_failed, message)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -112,7 +146,7 @@ fun BrowserScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            QuickAccessDrawer(state = state, viewModel = viewModel, onToggleHidden = onToggleHidden)
+            QuickAccessDrawer(state = state, viewModel = viewModel, onToggleHidden = onToggleHidden, cloudLabel = cloudLabel)
         },
     ) {
         Scaffold(
@@ -183,6 +217,8 @@ fun BrowserScreen(
                             onOpenSearch = onOpenSearch,
                             onOpenEditor = onOpenEditor,
                             compact = compactHeight,
+                            dragController = dragController,
+                            cloudLabel = cloudLabel,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         Box(Modifier.width(if (compactHeight) 4.dp else 8.dp))
@@ -194,6 +230,8 @@ fun BrowserScreen(
                             onOpenSearch = onOpenSearch,
                             onOpenEditor = onOpenEditor,
                             compact = compactHeight,
+                            dragController = dragController,
+                            cloudLabel = cloudLabel,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
@@ -218,9 +256,39 @@ fun BrowserScreen(
                             onOpenSearch = onOpenSearch,
                             onOpenEditor = onOpenEditor,
                             compact = compactHeight,
+                            dragController = dragController,
+                            cloudLabel = cloudLabel,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                }
+                if (!dualVisible && drag != null) {
+                    val other = if (drag.sourcePane == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(12.dp)
+                            .background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(stringResource(R.string.drop_on_other_pane), color = MaterialTheme.colorScheme.onTertiaryContainer)
+                    }
+                    // Portrait drop uses the overlay as the opposite-pane target.
+                    dragController.updateBounds(
+                        other,
+                        androidx.compose.ui.geometry.Rect(0f, 0f, 4000f, 4000f),
+                    )
+                }
+                drag?.let { session ->
+                    Text(
+                        text = session.label,
+                        modifier = Modifier
+                            .zIndex(2f)
+                            .offset { IntOffset(session.pointer.x.toInt() + 16, session.pointer.y.toInt() + 16) }
+                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
             }
         }
@@ -238,16 +306,37 @@ private fun PaneHost(
     onOpenSearch: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     compact: Boolean,
+    dragController: PaneDragController,
+    cloudLabel: String,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val location = BrowseLocation.parse(state.panes.pane(paneId).activeTab.location)
+    val drag = dragController.session
     PaneView(
         pane = state.panes.pane(paneId),
         listing = viewModel.listing(paneId),
         active = state.panes.activePane == paneId,
         compact = compact,
         density = if (compact) ListDensity.COMPACT else state.settings.density,
+        dropHighlight = drag?.hoverPane == paneId && drag.sourcePane != paneId,
+        quota = if (location is BrowseLocation.Cloud) state.yandex.quota else null,
+        cloudRootLabel = cloudLabel,
+        onBounds = { dragController.updateBounds(paneId, it) },
+        onDragStart = { item, offset ->
+            viewModel.setActivePane(paneId)
+            dragController.start(paneId, item.path, item.name, offset)
+        },
+        onDrag = { offset -> dragController.move(offset) },
+        onDragEnd = {
+            val session = dragController.end()
+            val dest = session?.hoverPane
+            if (session != null && dest != null && dest != session.sourcePane) {
+                viewModel.requestDrop(session.sourcePane, dest, session.path)
+            }
+        },
+        onDragCancel = { dragController.cancel() },
         onActivate = { viewModel.setActivePane(paneId) },
         onBack = {
             viewModel.setActivePane(paneId)
@@ -271,10 +360,11 @@ private fun PaneHost(
         },
         onSearch = {
             viewModel.setActivePane(paneId)
-            val location = BrowseLocation.parse(state.panes.pane(paneId).activeTab.location)
-            val root = when (location) {
-                is BrowseLocation.Directory -> location.path
-                is BrowseLocation.Zip -> File(location.zipPath).parent ?: location.zipPath
+            val searchLocation = BrowseLocation.parse(state.panes.pane(paneId).activeTab.location)
+            val root = when (searchLocation) {
+                is BrowseLocation.Directory -> searchLocation.path
+                is BrowseLocation.Zip -> File(searchLocation.zipPath).parent ?: searchLocation.zipPath
+                is BrowseLocation.Cloud -> searchLocation.displayPath
             }
             onOpenSearch(root)
         },
@@ -291,6 +381,10 @@ private fun PaneHost(
             viewModel.closeTab(index)
         },
         onSelectTab = { index -> viewModel.selectTab(paneId, index) },
+        onOpenYandex = {
+            viewModel.setActivePane(paneId)
+            viewModel.openYandexDisk(paneId)
+        },
         onBreadcrumb = { path -> viewModel.navigate(path, paneId) },
         onFilter = { value ->
             viewModel.setActivePane(paneId)
@@ -333,10 +427,52 @@ private fun QuickAccessDrawer(
     state: BrowserUiState,
     viewModel: DualPaneViewModel,
     onToggleHidden: () -> Unit,
+    cloudLabel: String,
 ) {
     ModalDrawerSheet {
-        Column(Modifier.padding(16.dp)) {
+        Column(
+            Modifier
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
             Text(stringResource(R.string.quick_access), style = MaterialTheme.typography.titleMedium)
+            val quota = state.yandex.quota
+            val yandexSubtitle = when {
+                !state.yandex.connected -> stringResource(R.string.yandex_not_connected)
+                quota != null && quota.totalSpace > 0L -> stringResource(
+                    R.string.yandex_quota,
+                    formatSize(LocalContext.current, quota.usedSpace),
+                    formatSize(LocalContext.current, quota.totalSpace),
+                )
+                else -> stringResource(R.string.yandex_connected)
+            }
+            NavigationDrawerItem(
+                label = {
+                    Column {
+                        Text(cloudLabel)
+                        Text(
+                            yandexSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                selected = false,
+                onClick = { viewModel.openYandexDisk() },
+            )
+            if (state.yandex.connected) {
+                if (quota != null && quota.totalSpace > 0L) {
+                    LinearProgressIndicator(
+                        progress = { (quota.usedSpace.toFloat() / quota.totalSpace.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.yandex_manage)) },
+                    selected = false,
+                    onClick = { viewModel.showDialog { it.copy(yandex = true) } },
+                )
+            }
             state.quickAccess.forEach { item ->
                 val label = when (item.id) {
                     "home" -> stringResource(R.string.quick_home)
@@ -477,6 +613,32 @@ private fun BrowserDialogHost(
     }
     state.progress?.let { progress ->
         ProgressDialog(progress = progress, onCancel = viewModel::cancelOperation)
+    }
+    if (dialogs.yandex) {
+        YandexConnectDialog(
+            account = state.yandex,
+            onDismiss = viewModel::cancelYandexLogin,
+            onClientId = viewModel::saveYandexClientId,
+            onSignIn = viewModel::startYandexLogin,
+            onConfirmCode = viewModel::confirmYandexCode,
+            onDebugToken = viewModel::saveYandexDebugToken,
+            onSignOut = {
+                viewModel.signOutYandex()
+                viewModel.showDialog { it.copy(yandex = false) }
+            },
+            onOpen = {
+                viewModel.showDialog { it.copy(yandex = false) }
+                viewModel.openYandexDisk()
+            },
+        )
+    }
+    if (dialogs.dropAction) {
+        DropActionDialog(
+            count = state.pendingDrop?.paths?.size ?: 0,
+            onCopy = { viewModel.confirmDrop(move = false) },
+            onMove = { viewModel.confirmDrop(move = true) },
+            onDismiss = viewModel::cancelDrop,
+        )
     }
     if (dialogs.more) {
         ChoiceDialog(

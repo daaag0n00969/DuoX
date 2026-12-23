@@ -35,6 +35,15 @@ The debug APK is written to `app/build/outputs/apk/debug/`.
 
 `app/debug.keystore` is a shared **non-secret** debug signing key (`alias androiddebugkey`, store/key password `android`). Local and CI `assembleDebug` builds use it so debug APKs share one certificate and can be installed as in-place updates. It is never used for release builds.
 
+Yandex Disk OAuth uses PKCE and never needs a client secret. Optional client ID:
+
+```bash
+# gradle.properties, local.properties, or -P
+YANDEX_OAUTH_CLIENT_ID=your-public-client-id
+```
+
+If the property is empty, enter a client ID or paste a debug OAuth token in the Yandex Disk connection dialog. Do not commit tokens or secrets.
+
 Override version metadata for local or CI builds:
 
 ```bash
@@ -89,6 +98,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for package conventions.
 - Plugin API for viewers and archive formats
 - Additional archives (7z, tar) and checksum tools
 - Dual-pane drag and drop, and richer batch tools
+- Yandex Disk (OAuth PKCE, VFS browsing, Local ↔ Cloud transfers)
 
 ## License
 

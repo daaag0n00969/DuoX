@@ -1,11 +1,31 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.compose.compiler)
 }
 
 val injectedVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
 val injectedVersionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+
+fun localProperty(key: String): String? {
+    val file = rootProject.file("local.properties")
+    if (!file.exists()) return null
+    return file.readLines()
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("$key=") }
+        ?.substringAfter("=")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+}
+
+val yandexClientId = sequenceOf(
+    findProperty("YANDEX_OAUTH_CLIENT_ID") as String?,
+    localProperty("YANDEX_OAUTH_CLIENT_ID"),
+    System.getenv("YANDEX_OAUTH_CLIENT_ID"),
+).mapNotNull { it?.takeIf(String::isNotBlank) }.firstOrNull().orEmpty()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "io.duox.filemanager"
@@ -19,6 +39,7 @@ android {
         versionName = injectedVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        buildConfigField("String", "YANDEX_OAUTH_CLIENT_ID", "\"$yandexClientId\"")
     }
 
     val keystorePath = System.getenv("DUOX_KEYSTORE_PATH")
@@ -117,6 +138,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -131,4 +154,5 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.core)
+    testImplementation(libs.okhttp.mockwebserver)
 }

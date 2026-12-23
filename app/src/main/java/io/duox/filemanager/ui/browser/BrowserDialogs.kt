@@ -1,21 +1,31 @@
 package io.duox.filemanager.ui.browser
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.duox.filemanager.R
+import io.duox.filemanager.data.YandexAccountState
 import io.duox.filemanager.domain.model.BatchRenameSpec
 import io.duox.filemanager.domain.model.ConflictPolicy
 import io.duox.filemanager.domain.model.FileProperties
@@ -40,6 +51,21 @@ import io.duox.filemanager.ui.common.formatSize
 import io.duox.filemanager.ui.common.formatTime
 
 @Composable
+fun DialogScrollContent(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceAtLeast(120.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .verticalScroll(rememberScrollState()),
+        content = content,
+    )
+}
+
+@Composable
 fun NameDialog(
     title: String,
     initial: String = "",
@@ -51,12 +77,15 @@ fun NameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.name_hint)) },
-            )
+            DialogScrollContent {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.name_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(value) }, enabled = Names.isValid(value)) {
@@ -72,7 +101,11 @@ fun DeleteDialog(count: Int, sizeLabel: String, onDismiss: () -> Unit, onConfirm
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.delete_title)) },
-        text = { Text(stringResource(R.string.delete_message, count, sizeLabel)) },
+        text = {
+            DialogScrollContent {
+                Text(stringResource(R.string.delete_message, count, sizeLabel))
+            }
+        },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_delete)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
@@ -88,17 +121,13 @@ fun ConflictDialog(
         onDismissRequest = { onResolve(ConflictPolicy.SKIP, applyAll) },
         title = { Text(stringResource(R.string.conflict_title)) },
         text = {
-            Column {
+            DialogScrollContent {
                 Text(stringResource(R.string.conflict_message, name))
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = applyAll, onCheckedChange = { applyAll = it })
                     Text(stringResource(R.string.conflict_apply_all))
                 }
-            }
-        },
-        confirmButton = {
-            Column {
                 TextButton(onClick = { onResolve(ConflictPolicy.OVERWRITE, applyAll) }) {
                     Text(stringResource(R.string.conflict_overwrite))
                 }
@@ -108,6 +137,11 @@ fun ConflictDialog(
                 TextButton(onClick = { onResolve(ConflictPolicy.SKIP, applyAll) }) {
                     Text(stringResource(R.string.conflict_skip))
                 }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onResolve(ConflictPolicy.SKIP, applyAll) }) {
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -126,13 +160,25 @@ fun ProgressDialog(progress: OperationProgress, onCancel: () -> Unit) {
         onDismissRequest = {},
         title = { Text(title) },
         text = {
-            Column {
+            DialogScrollContent {
                 Text(progress.currentName.ifBlank { stringResource(R.string.loading) })
                 Spacer(Modifier.height(8.dp))
                 val fraction = if (progress.total == 0) 0f else progress.completed / progress.total.toFloat()
                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.operation_progress, progress.completed, progress.total))
+                if (progress.bytesTotal > 0L) {
+                    Spacer(Modifier.height(4.dp))
+                    val byteFraction = (progress.bytesDone.toFloat() / progress.bytesTotal.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(progress = { byteFraction }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        stringResource(
+                            R.string.operation_bytes,
+                            formatSize(LocalContext.current, progress.bytesDone),
+                            formatSize(LocalContext.current, progress.bytesTotal),
+                        ),
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) } },
@@ -146,7 +192,7 @@ fun SortDialog(current: SortSpec, onDismiss: () -> Unit, onApply: (SortSpec) -> 
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sort)) },
         text = {
-            Column {
+            DialogScrollContent {
                 SortField.entries.forEach { field ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = spec.field == field, onClick = { spec = spec.copy(field = field) })
@@ -203,7 +249,7 @@ fun BatchRenameDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.batch_rename_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            DialogScrollContent {
                 OutlinedTextField(prefix, { prefix = it }, label = { Text(stringResource(R.string.batch_prefix)) }, singleLine = true)
                 OutlinedTextField(suffix, { suffix = it }, label = { Text(stringResource(R.string.batch_suffix)) }, singleLine = true)
                 OutlinedTextField(find, { find = it }, label = { Text(stringResource(R.string.batch_find)) }, singleLine = true)
@@ -232,7 +278,7 @@ fun PropertiesDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.properties_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            DialogScrollContent {
                 Prop(stringResource(R.string.properties_path), properties.path)
                 Prop(
                     stringResource(R.string.properties_size),
@@ -289,12 +335,193 @@ fun ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            DialogScrollContent {
                 options.forEach { (label, action) ->
                     TextButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(label) }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+@Composable
+fun YandexConnectDialog(
+    account: YandexAccountState,
+    onDismiss: () -> Unit,
+    onClientId: (String) -> Unit,
+    onSignIn: (String) -> Unit,
+    onConfirmCode: (String) -> Unit,
+    onDebugToken: (String) -> Unit,
+    onSignOut: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    var clientId by remember { mutableStateOf(account.clientId) }
+    var debugToken by remember { mutableStateOf("") }
+    var verificationCode by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val landscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = if (landscape) {
+            Modifier.fillMaxWidth(0.92f).widthIn(max = 560.dp)
+        } else {
+            Modifier
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = !landscape),
+        title = { Text(stringResource(R.string.yandex_disk)) },
+        text = {
+            DialogScrollContent {
+                Text(
+                    stringResource(
+                        if (account.connected) R.string.yandex_connected else R.string.yandex_disconnected,
+                    ),
+                )
+                account.quota?.let { quota ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(
+                            R.string.yandex_quota,
+                            formatSize(context, quota.usedSpace),
+                            formatSize(context, quota.totalSpace),
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { openBrowser(context, YANDEX_CLIENT_NEW_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.yandex_create_client_id))
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { openBrowser(context, YANDEX_POLYGON_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.yandex_get_polygon_token))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.yandex_oauth_steps),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = clientId,
+                    onValueChange = {
+                        clientId = it
+                        onClientId(it)
+                    },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.yandex_client_id)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (account.pendingLogin) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = verificationCode,
+                        onValueChange = { verificationCode = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.yandex_code_label)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(
+                        onClick = { onConfirmCode(verificationCode.trim()) },
+                        enabled = verificationCode.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.yandex_confirm_code))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = debugToken,
+                    onValueChange = { debugToken = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.yandex_debug_token)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (account.connected) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.yandex_sign_out))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row {
+                when {
+                    account.connected -> {
+                        TextButton(onClick = onOpen) { Text(stringResource(R.string.yandex_open)) }
+                    }
+                    account.pendingLogin -> {
+                        TextButton(
+                            onClick = { onConfirmCode(verificationCode.trim()) },
+                            enabled = verificationCode.isNotBlank(),
+                        ) {
+                            Text(stringResource(R.string.yandex_confirm_code))
+                        }
+                    }
+                    debugToken.isNotBlank() && clientId.isBlank() -> {
+                        TextButton(onClick = { onDebugToken(debugToken) }) {
+                            Text(stringResource(R.string.yandex_connect))
+                        }
+                    }
+                    else -> {
+                        if (debugToken.isNotBlank()) {
+                            TextButton(onClick = { onDebugToken(debugToken) }) {
+                                Text(stringResource(R.string.yandex_connect))
+                            }
+                        }
+                        TextButton(
+                            onClick = { onSignIn(clientId) },
+                            enabled = clientId.isNotBlank(),
+                        ) {
+                            Text(stringResource(R.string.yandex_sign_in_yandex))
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+private const val YANDEX_CLIENT_NEW_URL = "https://oauth.yandex.ru/client/new"
+private const val YANDEX_POLYGON_URL = "https://yandex.ru/dev/disk/poligon/"
+
+private fun openBrowser(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        Toast.makeText(context, context.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+fun DropActionDialog(
+    count: Int,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.drop_title)) },
+        text = {
+            DialogScrollContent {
+                Text(stringResource(R.string.drop_message, count))
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onCopy) { Text(stringResource(R.string.action_copy)) }
+                TextButton(onClick = onMove) { Text(stringResource(R.string.action_move)) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

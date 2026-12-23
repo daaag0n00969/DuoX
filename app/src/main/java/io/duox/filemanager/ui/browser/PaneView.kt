@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,10 +23,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Close
@@ -47,16 +50,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.duox.filemanager.R
+import io.duox.filemanager.domain.model.BrowseLocation
+import io.duox.filemanager.domain.model.CloudQuota
 import io.duox.filemanager.domain.model.FileItem
 import io.duox.filemanager.domain.model.ListDensity
 import io.duox.filemanager.domain.model.PaneId
@@ -83,24 +93,42 @@ fun PaneView(
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
+    onOpenYandex: () -> Unit,
     onBreadcrumb: (String) -> Unit,
     onFilter: (String) -> Unit,
     onOpen: (FileItem) -> Unit,
     onToggleSelect: (FileItem) -> Unit,
     onLongPress: (FileItem) -> Unit,
     modifier: Modifier = Modifier,
+    dropHighlight: Boolean = false,
+    quota: CloudQuota? = null,
+    cloudRootLabel: String = "Yandex Disk",
+    onBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+    onDragStart: (FileItem, Offset) -> Unit = { _, _ -> },
+    onDrag: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
 ) {
     val tab = pane.activeTab
-    val borderColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        dropHighlight -> MaterialTheme.colorScheme.tertiary
+        active -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
     val corner = if (compact) 8.dp else 16.dp
     var filterOpen by rememberSaveable(pane.id, tab.id) { mutableStateOf(false) }
     val showFilter = filterOpen || tab.filter.isNotBlank()
+    val cloud = BrowseLocation.parse(tab.location) as? BrowseLocation.Cloud
     Column(
         modifier = modifier
             .fillMaxSize()
-            .border(if (active) 2.dp else 1.dp, borderColor, RoundedCornerShape(corner))
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+            .border(if (active || dropHighlight) 2.dp else 1.dp, borderColor, RoundedCornerShape(corner))
             .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surface)
+            .background(
+                if (dropHighlight) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f)
+                else MaterialTheme.colorScheme.surface,
+            )
             .combinedClickable(onClick = onActivate, onLongClick = onActivate),
     ) {
         PaneHeader(
@@ -119,8 +147,25 @@ fun PaneView(
             onAddTab = onAddTab,
             onCloseTab = onCloseTab,
             onSelectTab = onSelectTab,
+            onOpenYandex = onOpenYandex,
+            yandexSelected = cloud != null,
         )
-        Breadcrumbs(location = tab.location, compact = compact, onClick = onBreadcrumb)
+        Breadcrumbs(location = tab.location, compact = compact, cloudRootLabel = cloudRootLabel, onClick = onBreadcrumb)
+        if (cloud != null && quota != null && quota.totalSpace > 0L) {
+            val fraction = (quota.usedSpace.toFloat() / quota.totalSpace.toFloat()).coerceIn(0f, 1f)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)) {
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = stringResource(
+                        R.string.yandex_quota,
+                        formatSize(LocalContext.current, quota.usedSpace),
+                        formatSize(LocalContext.current, quota.totalSpace),
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (showFilter) {
             OutlinedTextField(
                 value = tab.filter,
@@ -164,6 +209,10 @@ fun PaneView(
                                 onClick = { onOpen(item) },
                                 onToggle = { onToggleSelect(item) },
                                 onLongPress = { onLongPress(item) },
+                                onDragStart = { offset -> onDragStart(item, offset) },
+                                onDrag = onDrag,
+                                onDragEnd = onDragEnd,
+                                onDragCancel = onDragCancel,
                             )
                         }
                     }
@@ -190,6 +239,8 @@ private fun PaneHeader(
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
+    onOpenYandex: () -> Unit,
+    yandexSelected: Boolean,
 ) {
     val tab = pane.activeTab
     val iconButtonSize = if (compact) 32.dp else 40.dp
@@ -285,6 +336,19 @@ private fun PaneHeader(
             CompactIconButton(onClick = onAddTab, size = iconButtonSize) {
                 Icon(Icons.Outlined.Add, stringResource(R.string.tab_new), Modifier.size(iconSize))
             }
+            FilterChip(
+                selected = yandexSelected,
+                onClick = onOpenYandex,
+                modifier = if (compact) Modifier.height(28.dp) else Modifier,
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Cloud,
+                        contentDescription = stringResource(R.string.yandex_disk),
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text(stringResource(R.string.yandex_disk_chip), maxLines = 1) },
+            )
         }
     }
 }
@@ -302,8 +366,8 @@ private fun CompactIconButton(
 }
 
 @Composable
-private fun Breadcrumbs(location: String, compact: Boolean, onClick: (String) -> Unit) {
-    val crumbs = buildCrumbs(location)
+private fun Breadcrumbs(location: String, compact: Boolean, cloudRootLabel: String, onClick: (String) -> Unit) {
+    val crumbs = buildCrumbs(location, cloudRootLabel)
     Row(
         Modifier
             .fillMaxWidth()
@@ -335,18 +399,35 @@ private fun Breadcrumbs(location: String, compact: Boolean, onClick: (String) ->
 private fun listingErrorText(error: String?): String = when (error) {
     "zip_encrypted" -> stringResource(R.string.zip_encrypted)
     "zip_invalid" -> stringResource(R.string.zip_invalid)
+    "cloud_auth" -> stringResource(R.string.cloud_auth)
+    "cloud_not_connected" -> stringResource(R.string.cloud_not_connected)
+    "cloud_offline" -> stringResource(R.string.cloud_offline)
+    "cloud_too_large" -> stringResource(R.string.cloud_too_large)
+    "cloud_no_space" -> stringResource(R.string.cloud_no_space)
+    "cloud_rate_limit" -> stringResource(R.string.cloud_rate_limit)
     else -> stringResource(R.string.error_list)
 }
 
 private data class Crumb(val label: String, val path: String)
 
-private fun buildCrumbs(location: String): List<Crumb> {
+private fun buildCrumbs(location: String, cloudRootLabel: String = "Yandex Disk"): List<Crumb> {
+    if (location.startsWith(BrowseLocation.CLOUD_SCHEME)) {
+        val cloud = BrowseLocation.parse(location) as BrowseLocation.Cloud
+        val crumbs = mutableListOf(Crumb(cloudRootLabel, BrowseLocation.Cloud(cloud.accountId, "/").displayPath))
+        val parts = cloud.path.split('/').filter { it.isNotBlank() }
+        var acc = ""
+        parts.forEach { part ->
+            acc = if (acc.isEmpty()) "/$part" else "$acc/$part"
+            crumbs += Crumb(part, BrowseLocation.Cloud(cloud.accountId, acc).displayPath)
+        }
+        return crumbs
+    }
     val zipMarker = location.indexOf("!/")
     val zipOnly = location.endsWith("!")
     if (zipMarker >= 0 || zipOnly) {
         val zipPath = if (zipMarker >= 0) location.substring(0, zipMarker) else location.dropLast(1)
         val inner = if (zipMarker >= 0) location.substring(zipMarker + 2) else ""
-        val crumbs = buildCrumbs(zipPath).toMutableList()
+        val crumbs = buildCrumbs(zipPath, cloudRootLabel).toMutableList()
         crumbs += Crumb(java.io.File(zipPath).name, "$zipPath!/")
         if (inner.isNotBlank()) {
             var acc = ""
@@ -377,14 +458,31 @@ private fun FileRow(
     onClick: () -> Unit,
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
+    onDragStart: (Offset) -> Unit = {},
+    onDrag: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vertical = if (density == ListDensity.COMPACT) 4.dp else 8.dp
+    var rowOrigin by remember { mutableStateOf(Offset.Zero) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowOrigin = it.boundsInRoot().topLeft }
             .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface)
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .pointerInput(item.path) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { offset -> onDragStart(rowOrigin + offset) },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        onDrag(rowOrigin + change.position)
+                    },
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragCancel,
+                )
+            }
             .padding(horizontal = 8.dp, vertical = vertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -84,9 +84,16 @@ private fun DuoXNav(
             container.storageLocator,
             container.bookmarkRepository,
             container.archiveCacheDir,
+            container.vfsBrowser,
+            container.transferEngine,
+            container.yandexAccount,
+            container.cloudOpenCacheDir,
         ),
     )
     LaunchedEffect(settings) { browserViewModel.applySettings(settings) }
+    LaunchedEffect(container) {
+        container.oauthCallbacks.collect { uri -> browserViewModel.handleOauthCallback(uri) }
+    }
 
     NavHost(navController = nav, startDestination = "browser") {
         composable("browser") {

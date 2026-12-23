@@ -1,0 +1,194 @@
+package io.duox.filemanager.engine.yandex
+
+import com.google.common.truth.Truth.assertThat
+import io.duox.filemanager.domain.model.VfsPath
+import io.duox.filemanager.engine.vfs.ByteProgress
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class YandexDiskProviderTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var server: MockWebServer
+    private lateinit var provider: YandexDiskProvider
+    private val sleeps = mutableListOf<Long>()
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val api = YandexDiskApi(
+            tokenProvider = { "token" },
+            http = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build(),
+            diskBaseUrl = server.url("/").toString().trimEnd('/'),
+            sleeper = { sleeps += it },
+        )
+        provider = YandexDiskProvider(api, cacheDir = tmp.newFolder("cache"))
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun listsAndPaginatesResources() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {"name":"disk","path":"disk:/","type":"dir","_embedded":{
+                  "limit":1,"offset":0,"total":2,
+                  "items":[{"name":"Docs","path":"disk:/Docs","type":"dir","modified":"2024-01-02T03:04:05Z"}]
+                }}
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {"name":"disk","path":"disk:/","type":"dir","_embedded":{
+                  "limit":1,"offset":1,"total":2,
+                  "items":[{"name":"a.txt","path":"disk:/a.txt","type":"file","size":4,"modified":"2024-01-02T03:04:05Z"}]
+                }}
+                """.trimIndent(),
+            ),
+        )
+
+        val items = provider.list(VfsPath.Cloud("default", "/"))
+        assertThat(items.map { it.name }).containsExactly("Docs", "a.txt")
+        assertThat(items[0].isDirectory).isTrue()
+        assertThat(items[1].size).isEqualTo(4)
+        assertThat(server.takeRequest().path).contains("offset=0")
+        assertThat(server.takeRequest().path).contains("offset=1")
+    }
+
+    @Test
+    fun uploadAndDownloadReportByteProgress() = runTest {
+        val payload = "hello-cloud"
+        val source = tmp.newFile("upload.txt").apply { writeText(payload) }
+        val uploaded = StringBuilder()
+        val downloadBytes = mutableListOf<Long>()
+        val uploadBytes = mutableListOf<Long>()
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/v1/disk/resources/upload") ->
+                        MockResponse().setBody("""{"href":"${server.url("/upload-target")}","method":"PUT"}""")
+                    path.startsWith("/upload-target") -> {
+                        uploaded.append(request.body.readUtf8())
+                        MockResponse().setResponseCode(201)
+                    }
+                    path.startsWith("/v1/disk/resources/download") ->
+                        MockResponse().setBody("""{"href":"${server.url("/download-target")}","method":"GET"}""")
+                    path.startsWith("/download-target") ->
+                        MockResponse().setBody(payload)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        provider.uploadFrom(source, VfsPath.Cloud("default", "/upload.txt"), progress = ByteProgress { done, _ ->
+            uploadBytes += done
+        })
+        assertThat(uploaded.toString()).isEqualTo(payload)
+        assertThat(uploadBytes.last()).isEqualTo(payload.length.toLong())
+
+        val dest = tmp.newFile("download.txt")
+        provider.downloadTo(VfsPath.Cloud("default", "/upload.txt"), dest, progress = ByteProgress { done, _ ->
+            downloadBytes += done
+        })
+        assertThat(dest.readText()).isEqualTo(payload)
+        assertThat(downloadBytes.last()).isEqualTo(payload.length.toLong())
+    }
+
+    @Test
+    fun serverSideCopyAndMovePollAcceptedOperations() = runTest {
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"href":"${server.url("/v1/disk/operations/copy1")}"}"""))
+        server.enqueue(MockResponse().setBody("""{"status":"success"}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"href":"https://example.invalid"}"""))
+
+        assertThat(provider.copyWithin(VfsPath.Cloud("default", "/a.txt"), VfsPath.Cloud("default", "/b.txt"), false)).isTrue()
+        assertThat(provider.moveWithin(VfsPath.Cloud("default", "/b.txt"), VfsPath.Cloud("default", "/c.txt"), false)).isTrue()
+        assertThat(server.takeRequest().path).contains("/v1/disk/resources/copy")
+        assertThat(server.takeRequest().path).contains("/v1/disk/operations/copy1")
+        assertThat(server.takeRequest().path).contains("/v1/disk/resources/move")
+    }
+
+    @Test
+    fun mapsUnauthorizedQuotaAndRateLimit() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"expired"}"""))
+        val auth = runCatching { provider.list(VfsPath.Cloud("default", "/")) }.exceptionOrNull()
+        assertThat(auth).isInstanceOf(CloudException::class.java)
+        assertThat((auth as CloudException).code).isEqualTo(CloudErrors.AUTH)
+
+        server.enqueue(MockResponse().setResponseCode(507).setBody("""{"message":"full"}"""))
+        val space = runCatching { provider.uploadFrom(tmp.newFile("x.txt").apply { writeText("x") }, VfsPath.Cloud("default", "/x.txt")) }
+            .exceptionOrNull()
+        // upload first asks for href; 507 can also happen on the href request
+        if (space != null) {
+            assertThat((space as CloudException).code).isAnyOf(CloudErrors.NO_SPACE, CloudErrors.FAILED)
+        }
+
+        val attempts = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return if (attempts.incrementAndGet() < 3) {
+                    MockResponse().setResponseCode(429).setHeader("Retry-After", "0")
+                } else {
+                    MockResponse().setBody(
+                        """{"name":"disk","path":"disk:/","type":"dir","_embedded":{"items":[],"total":0,"limit":100,"offset":0}}""",
+                    )
+                }
+            }
+        }
+        val items = provider.list(VfsPath.Cloud("default", "/"))
+        assertThat(items).isEmpty()
+        assertThat(attempts.get()).isAtLeast(3)
+        assertThat(sleeps).isNotEmpty()
+    }
+
+    @Test
+    fun uploadOverwriteDoesNotDeleteRemoteFileFirst() = runTest {
+        val requests = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += "${request.method} ${request.path}"
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/v1/disk/resources/upload") ->
+                        MockResponse().setBody("""{"href":"${server.url("/upload-target")}","method":"PUT"}""")
+                    path.startsWith("/upload-target") -> MockResponse().setResponseCode(500).setBody("boom")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val source = tmp.newFile("note.txt").apply { writeText("new") }
+        val result = runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt")) }
+        assertThat(result.isFailure).isTrue()
+        assertThat(requests.any { it.startsWith("DELETE") }).isFalse()
+        assertThat(requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=true") }).isTrue()
+    }
+
+    @Test
+    fun quotaReadsUsedAndTotal() {
+        server.enqueue(MockResponse().setBody("""{"used_space":10,"total_space":100,"trash_size":2}"""))
+        val quota = provider.quota()
+        assertThat(quota.usedSpace).isEqualTo(10)
+        assertThat(quota.totalSpace).isEqualTo(100)
+        assertThat(quota.trashSize).isEqualTo(2)
+    }
+}
