@@ -207,6 +207,8 @@
 
     <!-- Yandex Disk -->
     <string name="yandex_disk">Яндекс Диск</string>
+    <string name="yandex_disk_chip">Я.Диск</string>
+    <string name="yandex_not_connected">Не подключён</string>
     <string name="yandex_manage">Аккаунт Яндекс Диска</string>
     <string name="yandex_connected">Подключено к Яндекс Диску</string>
     <string name="yandex_disconnected">Войдите, чтобы открыть Яндекс Диск в панели</string>

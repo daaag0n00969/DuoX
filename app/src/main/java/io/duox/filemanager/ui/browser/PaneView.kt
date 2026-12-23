@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Close
@@ -92,6 +93,7 @@ fun PaneView(
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
+    onOpenYandex: () -> Unit,
     onBreadcrumb: (String) -> Unit,
     onFilter: (String) -> Unit,
     onOpen: (FileItem) -> Unit,
@@ -145,6 +147,8 @@ fun PaneView(
             onAddTab = onAddTab,
             onCloseTab = onCloseTab,
             onSelectTab = onSelectTab,
+            onOpenYandex = onOpenYandex,
+            yandexSelected = cloud != null,
         )
         Breadcrumbs(location = tab.location, compact = compact, cloudRootLabel = cloudRootLabel, onClick = onBreadcrumb)
         if (cloud != null && quota != null && quota.totalSpace > 0L) {
@@ -235,6 +239,8 @@ private fun PaneHeader(
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
+    onOpenYandex: () -> Unit,
+    yandexSelected: Boolean,
 ) {
     val tab = pane.activeTab
     val iconButtonSize = if (compact) 32.dp else 40.dp
@@ -330,6 +336,19 @@ private fun PaneHeader(
             CompactIconButton(onClick = onAddTab, size = iconButtonSize) {
                 Icon(Icons.Outlined.Add, stringResource(R.string.tab_new), Modifier.size(iconSize))
             }
+            FilterChip(
+                selected = yandexSelected,
+                onClick = onOpenYandex,
+                modifier = if (compact) Modifier.height(28.dp) else Modifier,
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Cloud,
+                        contentDescription = stringResource(R.string.yandex_disk),
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text(stringResource(R.string.yandex_disk_chip), maxLines = 1) },
+            )
         }
     }
 }

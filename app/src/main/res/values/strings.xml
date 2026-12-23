@@ -207,6 +207,8 @@
 
     <!-- Yandex Disk -->
     <string name="yandex_disk">Yandex Disk</string>
+    <string name="yandex_disk_chip">Ya.Disk</string>
+    <string name="yandex_not_connected">Not connected</string>
     <string name="yandex_manage">Yandex Disk account</string>
     <string name="yandex_connected">Connected to Yandex Disk</string>
     <string name="yandex_disconnected">Sign in to browse Yandex Disk in a pane</string>

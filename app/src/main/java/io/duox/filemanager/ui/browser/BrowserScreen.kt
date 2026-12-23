@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -376,6 +378,10 @@ private fun PaneHost(
             viewModel.closeTab(index)
         },
         onSelectTab = { index -> viewModel.selectTab(paneId, index) },
+        onOpenYandex = {
+            viewModel.setActivePane(paneId)
+            viewModel.openYandexDisk(paneId)
+        },
         onBreadcrumb = { path -> viewModel.navigate(path, paneId) },
         onFilter = { value ->
             viewModel.setActivePane(paneId)
@@ -421,18 +427,37 @@ private fun QuickAccessDrawer(
     cloudLabel: String,
 ) {
     ModalDrawerSheet {
-        Column(Modifier.padding(16.dp)) {
+        Column(
+            Modifier
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
             Text(stringResource(R.string.quick_access), style = MaterialTheme.typography.titleMedium)
+            val quota = state.yandex.quota
+            val yandexSubtitle = when {
+                !state.yandex.connected -> stringResource(R.string.yandex_not_connected)
+                quota != null && quota.totalSpace > 0L -> stringResource(
+                    R.string.yandex_quota,
+                    formatSize(LocalContext.current, quota.usedSpace),
+                    formatSize(LocalContext.current, quota.totalSpace),
+                )
+                else -> stringResource(R.string.yandex_connected)
+            }
             NavigationDrawerItem(
-                label = { Text(cloudLabel) },
-                selected = false,
-                onClick = {
-                    if (state.yandex.connected) viewModel.openYandexDisk()
-                    else viewModel.showDialog { it.copy(yandex = true) }
+                label = {
+                    Column {
+                        Text(cloudLabel)
+                        Text(
+                            yandexSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 },
+                selected = false,
+                onClick = { viewModel.openYandexDisk() },
             )
             if (state.yandex.connected) {
-                val quota = state.yandex.quota
                 if (quota != null && quota.totalSpace > 0L) {
                     LinearProgressIndicator(
                         progress = { (quota.usedSpace.toFloat() / quota.totalSpace.toFloat()).coerceIn(0f, 1f) },

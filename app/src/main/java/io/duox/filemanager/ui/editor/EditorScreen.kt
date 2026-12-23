@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.duox.filemanager.R
+import io.duox.filemanager.ui.browser.DialogScrollContent
 import io.duox.filemanager.viewmodel.EditorViewModel
 import java.io.File
 
@@ -90,7 +91,11 @@ fun EditorScreen(
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text(stringResource(R.string.editor_discard_title)) },
-            text = { Text(stringResource(R.string.editor_discard_message)) },
+            text = {
+                DialogScrollContent {
+                    Text(stringResource(R.string.editor_discard_message))
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDiscard = false

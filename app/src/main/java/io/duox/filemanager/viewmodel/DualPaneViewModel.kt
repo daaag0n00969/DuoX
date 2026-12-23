@@ -664,7 +664,7 @@ class DualPaneViewModel(
             .onSuccess {
                 showDialog { it.copy(yandex = false) }
                 viewModelScope.launch(Dispatchers.IO) { yandex.refreshQuota() }
-                refreshAll()
+                openYandexDisk()
             }
             .onFailure { fail(it.message ?: CloudErrors.AUTH) }
     }
@@ -682,17 +682,19 @@ class DualPaneViewModel(
         }
         val code = uri.getQueryParameter("code") ?: return
         val state = uri.getQueryParameter("state").orEmpty()
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { yandex.completeLogin(code, state) }
-                .onSuccess { ok ->
-                    if (ok) {
-                        yandex.refreshQuota()
-                        _state.update { it.copy(dialogs = it.dialogs.copy(yandex = false), message = "done") }
-                    } else {
-                        fail(CloudErrors.AUTH)
-                    }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { yandex.completeLogin(code, state) }
+            }
+            result.onSuccess { ok ->
+                if (ok) {
+                    withContext(Dispatchers.IO) { yandex.refreshQuota() }
+                    _state.update { it.copy(dialogs = it.dialogs.copy(yandex = false), message = "done") }
+                    openYandexDisk()
+                } else {
+                    fail(CloudErrors.AUTH)
                 }
-                .onFailure { fail(it.message ?: CloudErrors.AUTH) }
+            }.onFailure { fail(it.message ?: CloudErrors.AUTH) }
         }
     }
 

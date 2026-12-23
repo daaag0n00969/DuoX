@@ -1,13 +1,16 @@
 package io.duox.filemanager.ui.browser
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +44,21 @@ import io.duox.filemanager.ui.common.formatSize
 import io.duox.filemanager.ui.common.formatTime
 
 @Composable
+fun DialogScrollContent(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceAtLeast(120.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .verticalScroll(rememberScrollState()),
+        content = content,
+    )
+}
+
+@Composable
 fun NameDialog(
     title: String,
     initial: String = "",
@@ -52,12 +70,15 @@ fun NameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.name_hint)) },
-            )
+            DialogScrollContent {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.name_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(value) }, enabled = Names.isValid(value)) {
@@ -73,7 +94,11 @@ fun DeleteDialog(count: Int, sizeLabel: String, onDismiss: () -> Unit, onConfirm
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.delete_title)) },
-        text = { Text(stringResource(R.string.delete_message, count, sizeLabel)) },
+        text = {
+            DialogScrollContent {
+                Text(stringResource(R.string.delete_message, count, sizeLabel))
+            }
+        },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_delete)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
@@ -89,17 +114,13 @@ fun ConflictDialog(
         onDismissRequest = { onResolve(ConflictPolicy.SKIP, applyAll) },
         title = { Text(stringResource(R.string.conflict_title)) },
         text = {
-            Column {
+            DialogScrollContent {
                 Text(stringResource(R.string.conflict_message, name))
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = applyAll, onCheckedChange = { applyAll = it })
                     Text(stringResource(R.string.conflict_apply_all))
                 }
-            }
-        },
-        confirmButton = {
-            Column {
                 TextButton(onClick = { onResolve(ConflictPolicy.OVERWRITE, applyAll) }) {
                     Text(stringResource(R.string.conflict_overwrite))
                 }
@@ -109,6 +130,11 @@ fun ConflictDialog(
                 TextButton(onClick = { onResolve(ConflictPolicy.SKIP, applyAll) }) {
                     Text(stringResource(R.string.conflict_skip))
                 }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onResolve(ConflictPolicy.SKIP, applyAll) }) {
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -127,7 +153,7 @@ fun ProgressDialog(progress: OperationProgress, onCancel: () -> Unit) {
         onDismissRequest = {},
         title = { Text(title) },
         text = {
-            Column {
+            DialogScrollContent {
                 Text(progress.currentName.ifBlank { stringResource(R.string.loading) })
                 Spacer(Modifier.height(8.dp))
                 val fraction = if (progress.total == 0) 0f else progress.completed / progress.total.toFloat()
@@ -159,7 +185,7 @@ fun SortDialog(current: SortSpec, onDismiss: () -> Unit, onApply: (SortSpec) -> 
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sort)) },
         text = {
-            Column {
+            DialogScrollContent {
                 SortField.entries.forEach { field ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = spec.field == field, onClick = { spec = spec.copy(field = field) })
@@ -216,7 +242,7 @@ fun BatchRenameDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.batch_rename_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            DialogScrollContent {
                 OutlinedTextField(prefix, { prefix = it }, label = { Text(stringResource(R.string.batch_prefix)) }, singleLine = true)
                 OutlinedTextField(suffix, { suffix = it }, label = { Text(stringResource(R.string.batch_suffix)) }, singleLine = true)
                 OutlinedTextField(find, { find = it }, label = { Text(stringResource(R.string.batch_find)) }, singleLine = true)
@@ -245,7 +271,7 @@ fun PropertiesDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.properties_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            DialogScrollContent {
                 Prop(stringResource(R.string.properties_path), properties.path)
                 Prop(
                     stringResource(R.string.properties_size),
@@ -302,7 +328,7 @@ fun ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            DialogScrollContent {
                 options.forEach { (label, action) ->
                     TextButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(label) }
                 }
@@ -328,7 +354,7 @@ fun YandexConnectDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.yandex_disk)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            DialogScrollContent {
                 Text(
                     stringResource(
                         if (account.connected) R.string.yandex_connected else R.string.yandex_disconnected,
@@ -369,24 +395,35 @@ fun YandexConnectDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        },
-        confirmButton = {
-            Column {
+                Spacer(Modifier.height(8.dp))
                 if (account.connected) {
-                    TextButton(onClick = onOpen) { Text(stringResource(R.string.yandex_open)) }
-                    TextButton(onClick = onSignOut) { Text(stringResource(R.string.yandex_sign_out)) }
+                    TextButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.yandex_open))
+                    }
+                    TextButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.yandex_sign_out))
+                    }
                 } else {
-                    TextButton(onClick = { onSignIn(clientId) }, enabled = clientId.isNotBlank()) {
+                    TextButton(
+                        onClick = { onSignIn(clientId) },
+                        enabled = clientId.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(stringResource(R.string.yandex_sign_in))
                     }
-                    TextButton(onClick = { onDebugToken(debugToken) }, enabled = debugToken.isNotBlank()) {
+                    TextButton(
+                        onClick = { onDebugToken(debugToken) },
+                        enabled = debugToken.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(stringResource(R.string.yandex_use_token))
                     }
                 }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+        },
     )
 }
 
@@ -400,7 +437,11 @@ fun DropActionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.drop_title)) },
-        text = { Text(stringResource(R.string.drop_message, count)) },
+        text = {
+            DialogScrollContent {
+                Text(stringResource(R.string.drop_message, count))
+            }
+        },
         confirmButton = {
             Row {
                 TextButton(onClick = onCopy) { Text(stringResource(R.string.action_copy)) }
