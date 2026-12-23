@@ -215,8 +215,14 @@
     <string name="yandex_client_id">OAuth client ID</string>
     <string name="yandex_debug_token">Debug OAuth token</string>
     <string name="yandex_sign_in">Sign in</string>
+    <string name="yandex_sign_in_yandex">Sign in with Yandex</string>
+    <string name="yandex_connect">Connect</string>
     <string name="yandex_sign_out">Sign out</string>
     <string name="yandex_use_token">Use token</string>
+    <string name="yandex_create_client_id">Create Client ID in Yandex</string>
+    <string name="yandex_get_polygon_token">Get token on Yandex Polygon</string>
+    <string name="yandex_scopes_hint">Scopes: cloud_api:disk.read, cloud_api:disk.write, cloud_api:disk.info</string>
+    <string name="yandex_redirect_copied">Redirect URI copied</string>
     <string name="yandex_open">Open Yandex Disk</string>
     <string name="yandex_quota">%1$s of %2$s used</string>
     <string name="yandex_oauth_hint">Uses OAuth 2.0 with PKCE. You can paste a debug token to test immediately. Tokens stay encrypted on this device.</string>

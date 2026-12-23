@@ -1,5 +1,12 @@
 package io.duox.filemanager.ui.browser
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -8,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -15,10 +23,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -350,8 +360,16 @@ fun YandexConnectDialog(
 ) {
     var clientId by remember { mutableStateOf(account.clientId) }
     var debugToken by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val landscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = if (landscape) {
+            Modifier.fillMaxWidth(0.92f).widthIn(max = 560.dp)
+        } else {
+            Modifier
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = !landscape),
         title = { Text(stringResource(R.string.yandex_disk)) },
         text = {
             DialogScrollContent {
@@ -365,11 +383,45 @@ fun YandexConnectDialog(
                     Text(
                         stringResource(
                             R.string.yandex_quota,
-                            formatSize(LocalContext.current, quota.usedSpace),
-                            formatSize(LocalContext.current, quota.totalSpace),
+                            formatSize(context, quota.usedSpace),
+                            formatSize(context, quota.totalSpace),
                         ),
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { openBrowser(context, YANDEX_CLIENT_NEW_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.yandex_create_client_id))
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { openBrowser(context, YANDEX_POLYGON_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.yandex_get_polygon_token))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        YANDEX_REDIRECT_URI,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { copyRedirectUri(context) }) {
+                        Text(stringResource(R.string.action_copy))
+                    }
+                }
+                Text(
+                    stringResource(R.string.yandex_scopes_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = clientId,
@@ -395,36 +447,61 @@ fun YandexConnectDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(8.dp))
                 if (account.connected) {
-                    TextButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.yandex_open))
-                    }
+                    Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.yandex_sign_out))
-                    }
-                } else {
-                    TextButton(
-                        onClick = { onSignIn(clientId) },
-                        enabled = clientId.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.yandex_sign_in))
-                    }
-                    TextButton(
-                        onClick = { onDebugToken(debugToken) },
-                        enabled = debugToken.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.yandex_use_token))
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+            Row {
+                when {
+                    account.connected -> {
+                        TextButton(onClick = onOpen) { Text(stringResource(R.string.yandex_open)) }
+                    }
+                    debugToken.isNotBlank() && clientId.isBlank() -> {
+                        TextButton(onClick = { onDebugToken(debugToken) }) {
+                            Text(stringResource(R.string.yandex_connect))
+                        }
+                    }
+                    else -> {
+                        if (debugToken.isNotBlank()) {
+                            TextButton(onClick = { onDebugToken(debugToken) }) {
+                                Text(stringResource(R.string.yandex_connect))
+                            }
+                        }
+                        TextButton(
+                            onClick = { onSignIn(clientId) },
+                            enabled = clientId.isNotBlank(),
+                        ) {
+                            Text(stringResource(R.string.yandex_sign_in_yandex))
+                        }
+                    }
+                }
+            }
         },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
     )
+}
+
+private const val YANDEX_CLIENT_NEW_URL = "https://oauth.yandex.ru/client/new"
+private const val YANDEX_POLYGON_URL = "https://yandex.ru/dev/disk/poligon/"
+private const val YANDEX_REDIRECT_URI = "duox://oauth"
+
+private fun openBrowser(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        Toast.makeText(context, context.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun copyRedirectUri(context: Context) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("redirect_uri", YANDEX_REDIRECT_URI))
+    Toast.makeText(context, context.getString(R.string.yandex_redirect_copied), Toast.LENGTH_SHORT).show()
 }
 
 @Composable

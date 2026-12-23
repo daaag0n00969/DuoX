@@ -215,8 +215,14 @@
     <string name="yandex_client_id">OAuth client ID</string>
     <string name="yandex_debug_token">Отладочный OAuth-токен</string>
     <string name="yandex_sign_in">Войти</string>
+    <string name="yandex_sign_in_yandex">Войти через Яндекс</string>
+    <string name="yandex_connect">Подключить</string>
     <string name="yandex_sign_out">Выйти</string>
     <string name="yandex_use_token">Использовать токен</string>
+    <string name="yandex_create_client_id">Создать Client ID в Яндексе</string>
+    <string name="yandex_get_polygon_token">Получить токен на Полигоне</string>
+    <string name="yandex_scopes_hint">Права: cloud_api:disk.read, cloud_api:disk.write, cloud_api:disk.info</string>
+    <string name="yandex_redirect_copied">Redirect URI скопирован</string>
     <string name="yandex_open">Открыть Яндекс Диск</string>
     <string name="yandex_quota">Занято %1$s из %2$s</string>
     <string name="yandex_oauth_hint">Используется OAuth 2.0 с PKCE. Можно вставить отладочный токен, чтобы сразу проверить работу. Токены хранятся на устройстве в зашифрованном виде.</string>
