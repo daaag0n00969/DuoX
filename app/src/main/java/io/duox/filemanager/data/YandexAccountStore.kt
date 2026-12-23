@@ -18,6 +18,7 @@ data class YandexAccountState(
     val clientId: String = "",
     val quota: CloudQuota? = null,
     val error: String? = null,
+    val pendingLogin: Boolean = false,
 )
 
 class YandexAccountStore(
@@ -25,6 +26,9 @@ class YandexAccountStore(
     private val tokenStore: TokenStore = KeystoreTokenStore(context),
     private val oauth: YandexOAuth = YandexOAuth(),
     cacheDir: File = File(context.cacheDir, "yandex").apply { mkdirs() },
+    private val pendingStore: PendingPkceStore = PrefsPendingPkceStore(
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
+    ),
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val cloudCache = cacheDir.apply { mkdirs() }
@@ -33,11 +37,10 @@ class YandexAccountStore(
         YandexAccountState(
             connected = tokenStore.load()?.accessToken?.isNotBlank() == true,
             clientId = storedClientId(),
+            pendingLogin = pendingStore.load() != null,
         ),
     )
     val state: StateFlow<YandexAccountState> = _state
-
-    @Volatile private var pending: PkceSession? = null
 
     fun currentToken(): String? = tokenStore.load()?.accessToken
 
@@ -59,7 +62,8 @@ class YandexAccountStore(
         val trimmed = token.trim()
         require(trimmed.isNotEmpty()) { "cloud_auth" }
         tokenStore.save(OAuthTokens(accessToken = trimmed))
-        _state.value = _state.value.copy(connected = true, error = null)
+        pendingStore.clear()
+        _state.value = _state.value.copy(connected = true, error = null, pendingLogin = false)
     }
 
     fun beginLogin(clientId: String = storedClientId()): PkceSession {
@@ -67,24 +71,54 @@ class YandexAccountStore(
         require(id.isNotBlank()) { "missing_client_id" }
         setClientId(id)
         val session = oauth.start(id)
-        pending = session
+        pendingStore.save(
+            PendingPkce(
+                clientId = session.clientId,
+                verifier = session.verifier,
+                state = session.state,
+                redirectUri = session.redirectUri,
+            ),
+        )
+        _state.value = _state.value.copy(pendingLogin = true, clientId = id)
         return session
     }
 
     fun completeLogin(code: String, state: String): Boolean {
-        val session = pending ?: return false
-        if (session.state != state) return false
-        val tokens = oauth.exchange(session.clientId, code, session.verifier)
-        tokenStore.save(tokens)
-        pending = null
-        _state.value = _state.value.copy(connected = true, error = null, clientId = session.clientId)
-        return true
+        val session = pendingStore.load() ?: return false
+        if (state.isNotBlank() && session.state != state) return false
+        return exchangePending(code.trim())
+    }
+
+    fun confirmVerificationCode(code: String): Boolean {
+        val trimmed = code.trim()
+        require(trimmed.isNotEmpty()) { "yandex_code_empty" }
+        if (pendingStore.load() == null) error("yandex_session_missing")
+        return exchangePending(trimmed)
+    }
+
+    fun cancelPendingLogin() {
+        pendingStore.clear()
+        _state.value = _state.value.copy(pendingLogin = false)
     }
 
     fun signOut() {
         tokenStore.clear()
-        pending = null
-        _state.value = _state.value.copy(connected = false, quota = null, error = null)
+        pendingStore.clear()
+        _state.value = _state.value.copy(connected = false, quota = null, error = null, pendingLogin = false)
+    }
+
+    private fun exchangePending(code: String): Boolean {
+        val session = pendingStore.load() ?: return false
+        val tokens = oauth.exchangeCode(session.clientId, code, session.verifier)
+        tokenStore.save(tokens)
+        pendingStore.clear()
+        _state.value = _state.value.copy(
+            connected = true,
+            error = null,
+            clientId = session.clientId,
+            pendingLogin = false,
+        )
+        return true
     }
 
     fun refreshQuota() {
@@ -107,5 +141,43 @@ class YandexAccountStore(
     companion object {
         private const val PREFS = "duox_yandex_account"
         private const val KEY_CLIENT_ID = "client_id"
+    }
+}
+
+class PrefsPendingPkceStore(
+    private val prefs: android.content.SharedPreferences,
+) : PendingPkceStore {
+    override fun save(session: PendingPkce) {
+        prefs.edit()
+            .putString(KEY_PENDING_CLIENT, session.clientId)
+            .putString(KEY_PENDING_VERIFIER, session.verifier)
+            .putString(KEY_PENDING_STATE, session.state)
+            .putString(KEY_PENDING_REDIRECT, session.redirectUri)
+            .apply()
+    }
+
+    override fun load(): PendingPkce? {
+        val clientId = prefs.getString(KEY_PENDING_CLIENT, null) ?: return null
+        val verifier = prefs.getString(KEY_PENDING_VERIFIER, null) ?: return null
+        val state = prefs.getString(KEY_PENDING_STATE, null) ?: return null
+        val redirect = prefs.getString(KEY_PENDING_REDIRECT, null) ?: return null
+        if (clientId.isBlank() || verifier.isBlank()) return null
+        return PendingPkce(clientId, verifier, state, redirect)
+    }
+
+    override fun clear() {
+        prefs.edit()
+            .remove(KEY_PENDING_CLIENT)
+            .remove(KEY_PENDING_VERIFIER)
+            .remove(KEY_PENDING_STATE)
+            .remove(KEY_PENDING_REDIRECT)
+            .apply()
+    }
+
+    companion object {
+        private const val KEY_PENDING_CLIENT = "pending_client_id"
+        private const val KEY_PENDING_VERIFIER = "pending_verifier"
+        private const val KEY_PENDING_STATE = "pending_state"
+        private const val KEY_PENDING_REDIRECT = "pending_redirect"
     }
 }

@@ -226,6 +226,12 @@
     <string name="yandex_open">Открыть Яндекс Диск</string>
     <string name="yandex_quota">Занято %1$s из %2$s</string>
     <string name="yandex_oauth_hint">Используется OAuth 2.0 с PKCE. Можно вставить отладочный токен, чтобы сразу проверить работу. Токены хранятся на устройстве в зашифрованном виде.</string>
+    <string name="yandex_oauth_steps">1) «Создать Client ID в Яндексе» → выбрать «Для доступа к API или отладки». 2) Добавить 3 доступа Диска (cloud_api:disk.read, cloud_api:disk.write, cloud_api:disk.info). 3) Вставить Client ID → «Войти через Яндекс» → скопировать код с экрана Яндекса и вставить сюда.</string>
+    <string name="yandex_code_label">Код подтверждения от Яндекса</string>
+    <string name="yandex_confirm_code">Подтвердить код</string>
+    <string name="yandex_code_empty">Введите код подтверждения от Яндекса</string>
+    <string name="yandex_session_missing">Сессия входа истекла. Нажмите «Войти через Яндекс» ещё раз.</string>
+    <string name="yandex_code_rejected">Яндекс отклонил код. Проверьте код и повторите вход.</string>
     <string name="yandex_missing_client_id">Укажите OAuth client ID Яндекса или вставьте отладочный токен</string>
     <string name="cloud_auth">Сессия Яндекс Диска истекла. Подключите аккаунт снова.</string>
     <string name="cloud_not_connected">Подключите Яндекс Диск, чтобы открыть эту папку</string>

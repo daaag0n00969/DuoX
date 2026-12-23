@@ -650,9 +650,38 @@ class DualPaneViewModel(
         runCatching { yandex.beginLogin(clientId) }
             .onSuccess { session ->
                 yandex.setClientId(clientId)
-                _state.update { it.copy(oauthUrl = session.authorizeUrl) }
+                _state.update { it.copy(oauthUrl = session.authorizeUrl, yandex = yandex.state.value) }
             }
             .onFailure { fail(it.message ?: "missing_client_id") }
+    }
+
+    fun confirmYandexCode(code: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { yandex.confirmVerificationCode(code) }
+            }
+            result.onSuccess { ok ->
+                if (ok) {
+                    withContext(Dispatchers.IO) { yandex.refreshQuota() }
+                    _state.update { it.copy(dialogs = it.dialogs.copy(yandex = false), message = "done") }
+                    openYandexDisk()
+                } else {
+                    fail("yandex_session_missing")
+                }
+            }.onFailure { error ->
+                fail(
+                    when (error.message) {
+                        "yandex_code_empty", "yandex_session_missing" -> error.message!!
+                        else -> "yandex_code_rejected"
+                    },
+                )
+            }
+        }
+    }
+
+    fun cancelYandexLogin() {
+        yandex.cancelPendingLogin()
+        showDialog { it.copy(yandex = false) }
     }
 
     fun saveYandexClientId(clientId: String) {

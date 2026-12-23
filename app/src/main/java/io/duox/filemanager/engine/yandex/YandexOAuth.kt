@@ -22,6 +22,7 @@ data class PkceSession(
     val challenge: String,
     val state: String,
     val authorizeUrl: String,
+    val redirectUri: String = YandexOAuth.REDIRECT_URI,
 )
 
 class YandexOAuth(
@@ -43,6 +44,7 @@ class YandexOAuth(
             challenge = challenge,
             state = state,
             authorizeUrl = authorizeUrl(clientId, challenge, state),
+            redirectUri = redirectUri,
         )
     }
 
@@ -59,6 +61,9 @@ class YandexOAuth(
             append("&state=").append(enc(state))
         }
     }
+
+    fun exchangeCode(clientId: String, code: String, verifier: String): OAuthTokens =
+        exchange(clientId, code, verifier)
 
     fun exchange(clientId: String, code: String, verifier: String): OAuthTokens {
         val body = FormBody.Builder()
@@ -85,7 +90,7 @@ class YandexOAuth(
     }
 
     companion object {
-        const val REDIRECT_URI = "duox://oauth"
+        const val REDIRECT_URI = "https://oauth.yandex.ru/verification_code"
         const val SCOPE = "cloud_api:disk.read cloud_api:disk.write cloud_api:disk.info"
     }
 }

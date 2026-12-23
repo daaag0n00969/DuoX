@@ -226,6 +226,12 @@
     <string name="yandex_open">Open Yandex Disk</string>
     <string name="yandex_quota">%1$s of %2$s used</string>
     <string name="yandex_oauth_hint">Uses OAuth 2.0 with PKCE. You can paste a debug token to test immediately. Tokens stay encrypted on this device.</string>
+    <string name="yandex_oauth_steps">1) Create Client ID in Yandex and choose “For API access or debugging”. 2) Add Disk scopes cloud_api:disk.read, cloud_api:disk.write, cloud_api:disk.info. 3) Paste Client ID, tap Sign in with Yandex, then copy the code from the Yandex screen and paste it here.</string>
+    <string name="yandex_code_label">Yandex confirmation code</string>
+    <string name="yandex_confirm_code">Confirm code</string>
+    <string name="yandex_code_empty">Enter the confirmation code from Yandex</string>
+    <string name="yandex_session_missing">The sign-in session expired. Tap Sign in with Yandex again.</string>
+    <string name="yandex_code_rejected">Yandex rejected the code. Check the code and try signing in again.</string>
     <string name="yandex_missing_client_id">Enter a Yandex OAuth client ID or paste a debug token</string>
     <string name="cloud_auth">Yandex Disk sign-in expired. Connect the account again.</string>
     <string name="cloud_not_connected">Connect Yandex Disk to open this folder</string>

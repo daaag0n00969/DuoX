@@ -134,6 +134,9 @@ fun BrowserScreen(
             "cloud_rate_limit" -> resources.getString(R.string.cloud_rate_limit)
             "cloud_not_found" -> resources.getString(R.string.cloud_not_found)
             "missing_client_id" -> resources.getString(R.string.yandex_missing_client_id)
+            "yandex_code_empty" -> resources.getString(R.string.yandex_code_empty)
+            "yandex_session_missing" -> resources.getString(R.string.yandex_session_missing)
+            "yandex_code_rejected" -> resources.getString(R.string.yandex_code_rejected)
             else -> resources.getString(R.string.operation_failed, message)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -614,9 +617,10 @@ private fun BrowserDialogHost(
     if (dialogs.yandex) {
         YandexConnectDialog(
             account = state.yandex,
-            onDismiss = { viewModel.showDialog { it.copy(yandex = false) } },
+            onDismiss = viewModel::cancelYandexLogin,
             onClientId = viewModel::saveYandexClientId,
             onSignIn = viewModel::startYandexLogin,
+            onConfirmCode = viewModel::confirmYandexCode,
             onDebugToken = viewModel::saveYandexDebugToken,
             onSignOut = {
                 viewModel.signOutYandex()
