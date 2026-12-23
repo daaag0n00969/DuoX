@@ -14,7 +14,7 @@ DuoX is a single Android application module with a strict package split:
 | `data/` | DataStore settings/bookmarks, storage volume lookup, permissions, FileProvider open/share. |
 | `engine/` | Local file, ZIP, search, sort, hash, and conflict handling. Keep this Android-free so JVM unit tests stay fast. |
 
-`AppContainer` is the composition root. New backends (SFTP, SMB, cloud, root/Shizuku) should implement or wrap `FileEngine` instead of reaching into Compose screens.
+`AppContainer` is the composition root. New backends (SFTP, SMB, cloud, root/Shizuku) should implement `FileSystemProvider` and route through the VFS layer instead of reaching into Compose screens.
 
 Pane history, tabs, sort, filter, and selection live in `domain.pane.PaneReducer`. Change that reducer and its unit tests together.
 

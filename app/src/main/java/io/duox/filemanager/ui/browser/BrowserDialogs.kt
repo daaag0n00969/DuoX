@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.duox.filemanager.R
+import io.duox.filemanager.data.YandexAccountState
 import io.duox.filemanager.domain.model.BatchRenameSpec
 import io.duox.filemanager.domain.model.ConflictPolicy
 import io.duox.filemanager.domain.model.FileProperties
@@ -133,6 +134,18 @@ fun ProgressDialog(progress: OperationProgress, onCancel: () -> Unit) {
                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.operation_progress, progress.completed, progress.total))
+                if (progress.bytesTotal > 0L) {
+                    Spacer(Modifier.height(4.dp))
+                    val byteFraction = (progress.bytesDone.toFloat() / progress.bytesTotal.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(progress = { byteFraction }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        stringResource(
+                            R.string.operation_bytes,
+                            formatSize(LocalContext.current, progress.bytesDone),
+                            formatSize(LocalContext.current, progress.bytesTotal),
+                        ),
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) } },
@@ -296,5 +309,104 @@ fun ChoiceDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+@Composable
+fun YandexConnectDialog(
+    account: YandexAccountState,
+    onDismiss: () -> Unit,
+    onClientId: (String) -> Unit,
+    onSignIn: (String) -> Unit,
+    onDebugToken: (String) -> Unit,
+    onSignOut: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    var clientId by remember { mutableStateOf(account.clientId) }
+    var debugToken by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.yandex_disk)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(
+                        if (account.connected) R.string.yandex_connected else R.string.yandex_disconnected,
+                    ),
+                )
+                account.quota?.let { quota ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(
+                            R.string.yandex_quota,
+                            formatSize(LocalContext.current, quota.usedSpace),
+                            formatSize(LocalContext.current, quota.totalSpace),
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = clientId,
+                    onValueChange = {
+                        clientId = it
+                        onClientId(it)
+                    },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.yandex_client_id)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = debugToken,
+                    onValueChange = { debugToken = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.yandex_debug_token)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.yandex_oauth_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Column {
+                if (account.connected) {
+                    TextButton(onClick = onOpen) { Text(stringResource(R.string.yandex_open)) }
+                    TextButton(onClick = onSignOut) { Text(stringResource(R.string.yandex_sign_out)) }
+                } else {
+                    TextButton(onClick = { onSignIn(clientId) }, enabled = clientId.isNotBlank()) {
+                        Text(stringResource(R.string.yandex_sign_in))
+                    }
+                    TextButton(onClick = { onDebugToken(debugToken) }, enabled = debugToken.isNotBlank()) {
+                        Text(stringResource(R.string.yandex_use_token))
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+@Composable
+fun DropActionDialog(
+    count: Int,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.drop_title)) },
+        text = { Text(stringResource(R.string.drop_message, count)) },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onCopy) { Text(stringResource(R.string.action_copy)) }
+                TextButton(onClick = onMove) { Text(stringResource(R.string.action_move)) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

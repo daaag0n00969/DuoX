@@ -34,6 +34,7 @@ class LocalFileEngine : FileEngine {
         val items = when (location) {
             is BrowseLocation.Directory -> listDirectory(File(location.path))
             is BrowseLocation.Zip -> listZip(location)
+            is BrowseLocation.Cloud -> error("cloud_unsupported")
         }
         return SortFilter.apply(items, sort, filter, showHidden)
     }

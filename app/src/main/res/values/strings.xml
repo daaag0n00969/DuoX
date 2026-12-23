@@ -204,4 +204,30 @@
     <string name="swap_panes">Swap panes</string>
     <string name="copy_path">Copy path</string>
     <string name="path_copied">Path copied</string>
+
+    <!-- Yandex Disk -->
+    <string name="yandex_disk">Yandex Disk</string>
+    <string name="yandex_manage">Yandex Disk account</string>
+    <string name="yandex_connected">Connected to Yandex Disk</string>
+    <string name="yandex_disconnected">Sign in to browse Yandex Disk in a pane</string>
+    <string name="yandex_client_id">OAuth client ID</string>
+    <string name="yandex_debug_token">Debug OAuth token</string>
+    <string name="yandex_sign_in">Sign in</string>
+    <string name="yandex_sign_out">Sign out</string>
+    <string name="yandex_use_token">Use token</string>
+    <string name="yandex_open">Open Yandex Disk</string>
+    <string name="yandex_quota">%1$s of %2$s used</string>
+    <string name="yandex_oauth_hint">Uses OAuth 2.0 with PKCE. You can paste a debug token to test immediately. Tokens stay encrypted on this device.</string>
+    <string name="yandex_missing_client_id">Enter a Yandex OAuth client ID or paste a debug token</string>
+    <string name="cloud_auth">Yandex Disk sign-in expired. Connect the account again.</string>
+    <string name="cloud_not_connected">Connect Yandex Disk to open this folder</string>
+    <string name="cloud_offline">No network connection. Check the internet and try again.</string>
+    <string name="cloud_too_large">This file is too large for Yandex Disk</string>
+    <string name="cloud_no_space">Not enough free space on Yandex Disk</string>
+    <string name="cloud_rate_limit">Yandex Disk is busy. Try again in a moment.</string>
+    <string name="cloud_not_found">This Yandex Disk item was not found</string>
+    <string name="operation_bytes">%1$s / %2$s</string>
+    <string name="drop_title">Drop on the other pane</string>
+    <string name="drop_message">Copy or move %1$d item(s) to the other pane?</string>
+    <string name="drop_on_other_pane">Drop here for the other pane</string>
 </resources>

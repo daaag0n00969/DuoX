@@ -111,6 +111,7 @@ data class BatchRenamePreview(
 /**
  * A browsable location. Directories are real filesystem folders.
  * ZIP locations are virtual listings inside an archive.
+ * Cloud locations address a remote account folder such as Yandex Disk.
  */
 sealed class BrowseLocation {
     abstract val displayPath: String
@@ -124,8 +125,18 @@ sealed class BrowseLocation {
             get() = if (innerPath.isBlank()) "$zipPath!/" else "$zipPath!/$innerPath"
     }
 
+    data class Cloud(val accountId: String, val path: String) : BrowseLocation() {
+        override val displayPath: String get() = VfsPath.Cloud(accountId, path).displayPath
+    }
+
     companion object {
+        const val CLOUD_SCHEME = "yd://"
+
         fun parse(raw: String): BrowseLocation {
+            if (raw.startsWith(CLOUD_SCHEME)) {
+                val cloud = VfsPath.parse(raw) as VfsPath.Cloud
+                return Cloud(cloud.accountId, cloud.path)
+            }
             val marker = raw.indexOf("!/")
             return if (marker >= 0) {
                 Zip(raw.substring(0, marker), raw.substring(marker + 2).trim('/'))
@@ -137,3 +148,9 @@ sealed class BrowseLocation {
         }
     }
 }
+
+data class CloudQuota(
+    val usedSpace: Long,
+    val totalSpace: Long,
+    val trashSize: Long = 0L,
+)
