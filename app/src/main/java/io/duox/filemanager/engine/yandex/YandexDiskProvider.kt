@@ -7,6 +7,7 @@ import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.engine.Names
 import io.duox.filemanager.engine.vfs.ByteProgress
 import io.duox.filemanager.engine.vfs.FileSystemProvider
+import io.duox.filemanager.engine.vfs.SafeLocalReplace
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -100,7 +101,16 @@ class YandexDiskProvider(
         cancelled: () -> Boolean,
         progress: ByteProgress,
     ) {
-        api.download(cloudOf(path).normalizedPath, destination, cancelled, progress)
+        val expected = stat(path)?.size ?: -1L
+        val staging = File(destination.parentFile, ".duox-tmp-${java.util.UUID.randomUUID()}-${destination.name}")
+        try {
+            api.download(cloudOf(path).normalizedPath, staging, cancelled, progress)
+            SafeLocalReplace.write(destination, if (expected >= 0L) expected else staging.length()) { output ->
+                staging.inputStream().use { input -> input.copyTo(output) }
+            }
+        } finally {
+            staging.delete()
+        }
     }
 
     override suspend fun uploadFrom(

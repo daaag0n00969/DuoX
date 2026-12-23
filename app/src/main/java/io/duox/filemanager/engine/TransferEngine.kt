@@ -126,9 +126,16 @@ class TransferEngine(
                 destProvider.uploadFrom(File(source.path), target, cancelled) { done, bytesTotal ->
                     progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
                 }
-            } else if (source is VfsPath.Cloud && target is VfsPath.Local) {
-                sourceProvider.downloadTo(source, File(target.path), cancelled) { done, bytesTotal ->
-                    progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
+            } else if (target is VfsPath.Local) {
+                val destination = File(target.path)
+                val staging = File(cacheDir, "local-${java.util.UUID.randomUUID()}-${source.name}")
+                try {
+                    sourceProvider.downloadTo(source, staging, cancelled) { done, bytesTotal ->
+                        progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
+                    }
+                    io.duox.filemanager.engine.vfs.SafeLocalReplace.copy(staging, destination, cancelled)
+                } finally {
+                    staging.delete()
                 }
             } else {
                 sourceProvider.downloadTo(source, temp, cancelled, ByteProgress { _, _ -> })
@@ -160,10 +167,7 @@ class TransferEngine(
         checkCancelled(cancelled)
         return when (decided) {
             ConflictPolicy.SKIP, ConflictPolicy.ASK -> null
-            ConflictPolicy.OVERWRITE -> {
-                providerFor(desired).delete(desired)
-                desired
-            }
+            ConflictPolicy.OVERWRITE -> desired
             ConflictPolicy.KEEP_BOTH -> uniqueSibling(desired)
         }
     }

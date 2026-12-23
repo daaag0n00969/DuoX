@@ -9,6 +9,7 @@ import io.duox.filemanager.domain.model.FileProperties
 import io.duox.filemanager.domain.model.OperationKind
 import io.duox.filemanager.domain.model.OperationProgress
 import io.duox.filemanager.domain.model.SortSpec
+import io.duox.filemanager.engine.vfs.SafeLocalReplace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -209,12 +210,14 @@ class LocalFileEngine : FileEngine {
                 } ?: return@forEachIndexed
                 try {
                     zip.getInputStream(entry).use { input ->
-                        FileOutputStream(target).use { output ->
-                            copyStreaming(input, output, cancelled)
-                        }
+                        SafeLocalReplace.writeFrom(
+                            input = input,
+                            destination = target,
+                            expectedSize = entry.size,
+                            cancelled = cancelled,
+                        )
                     }
                 } catch (error: Exception) {
-                    target.delete()
                     if (isEncryptedZip(error)) error("zip_encrypted")
                     throw error
                 }
@@ -461,21 +464,11 @@ class LocalFileEngine : FileEngine {
             ConflictPolicy.SKIP, ConflictPolicy.ASK -> null
             ConflictPolicy.OVERWRITE -> {
                 validateTarget(desired)
-                removeForReplacement(desired)
                 desired
             }
             ConflictPolicy.KEEP_BOTH -> Names.uniqueSibling(checkNotNull(desired.parentFile), desired.name)
                 .also(validateTarget)
         }
-    }
-
-    private fun removeForReplacement(file: File) {
-        val path = file.toPath()
-        // Replace a link, never its target or the target's children.
-        if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
-            checkNotNull(file.listFiles()) { "Cannot read destination directory" }.forEach(::removeForReplacement)
-        }
-        Files.deleteIfExists(path)
     }
 
     private fun copyRecursively(source: File, target: File, cancelled: () -> Boolean) {
@@ -487,10 +480,7 @@ class LocalFileEngine : FileEngine {
             }
         } else {
             target.parentFile?.mkdirs()
-            FileInputStream(source).use { input ->
-                FileOutputStream(target).use { output -> input.copyTo(output) }
-            }
-            target.setLastModified(source.lastModified())
+            SafeLocalReplace.copy(source, target, cancelled)
         }
     }
 

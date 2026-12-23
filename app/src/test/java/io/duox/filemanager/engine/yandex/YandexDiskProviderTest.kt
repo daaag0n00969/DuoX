@@ -162,6 +162,28 @@ class YandexDiskProviderTest {
     }
 
     @Test
+    fun uploadOverwriteDoesNotDeleteRemoteFileFirst() = runTest {
+        val requests = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += "${request.method} ${request.path}"
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/v1/disk/resources/upload") ->
+                        MockResponse().setBody("""{"href":"${server.url("/upload-target")}","method":"PUT"}""")
+                    path.startsWith("/upload-target") -> MockResponse().setResponseCode(500).setBody("boom")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val source = tmp.newFile("note.txt").apply { writeText("new") }
+        val result = runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt")) }
+        assertThat(result.isFailure).isTrue()
+        assertThat(requests.any { it.startsWith("DELETE") }).isFalse()
+        assertThat(requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=true") }).isTrue()
+    }
+
+    @Test
     fun quotaReadsUsedAndTotal() {
         server.enqueue(MockResponse().setBody("""{"used_space":10,"total_space":100,"trash_size":2}"""))
         val quota = provider.quota()

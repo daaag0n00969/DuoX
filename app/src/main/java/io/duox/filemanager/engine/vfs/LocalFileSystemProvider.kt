@@ -9,6 +9,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.UUID
 
 class LocalFileSystemProvider(
     private val engine: LocalFileEngine = LocalFileEngine(),
@@ -29,9 +30,32 @@ class LocalFileSystemProvider(
     override suspend fun openRead(path: VfsPath): InputStream = FileInputStream(fileOf(path))
 
     override suspend fun openWrite(path: VfsPath, sizeHint: Long): OutputStream {
-        val file = fileOf(path)
-        file.parentFile?.mkdirs()
-        return FileOutputStream(file)
+        val destination = fileOf(path)
+        destination.parentFile?.mkdirs()
+        val temp = File(destination.parentFile, ".duox-tmp-${UUID.randomUUID()}-${destination.name}")
+        return object : FileOutputStream(temp) {
+            override fun close() {
+                flush()
+                fd.sync()
+                super.close()
+                try {
+                    SafeLocalReplace.write(destination, temp.length()) { output ->
+                        temp.inputStream().use { input -> input.copyTo(output) }
+                    }
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+    }
+
+    override suspend fun downloadTo(
+        path: VfsPath,
+        destination: File,
+        cancelled: () -> Boolean,
+        progress: ByteProgress,
+    ) {
+        SafeLocalReplace.copy(fileOf(path), destination, cancelled, progress)
     }
 
     override suspend fun mkdir(path: VfsPath) {

@@ -117,10 +117,10 @@ class YandexDiskApi(
                 val body = response.body ?: throw CloudException(CloudErrors.FAILED)
                 val total = body.contentLength()
                 destination.parentFile?.mkdirs()
+                var done = 0L
                 body.byteStream().use { input ->
-                    destination.outputStream().use { output ->
+                    java.io.FileOutputStream(destination).use { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        var done = 0L
                         while (true) {
                             if (cancelled()) {
                                 call.cancel()
@@ -132,7 +132,12 @@ class YandexDiskApi(
                             done += read
                             progress.onBytes(done, total)
                         }
+                        output.flush()
+                        output.fd.sync()
                     }
+                }
+                if (total >= 0L && done != total) {
+                    throw CloudException(CloudErrors.FAILED, "size_mismatch")
                 }
             }
         } catch (error: Exception) {
