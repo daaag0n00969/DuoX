@@ -246,6 +246,7 @@
     <string name="drop_on_other_pane">Отпустите здесь для другой панели</string>
     <string name="transfer_source_changed">Исходные файлы изменились во время переноса. Непроверенные оригиналы не удалены.</string>
     <string name="transfer_target_changed">В месте назначения появился файл. Повтори операцию и подтверди замену.</string>
+    <string name="cloud_folder_replace_unsupported">Безопасная замена существующей облачной папки пока недоступна. Выбери «Пропустить» или «Вместе».</string>
     <string name="transfer_type_conflict">Конфликт файла и папки. Выбери другое место назначения или «Вместе».</string>
     <string name="transfer_symlink">Символические ссылки не поддерживаются при переносе через облако.</string>
     <string name="local_backup_retained">Замена не удалась. Оригинал сохранён рядом в скрытом файле .duox-bak-.</string>

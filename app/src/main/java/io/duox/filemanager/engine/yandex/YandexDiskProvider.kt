@@ -89,19 +89,27 @@ class YandexDiskProvider(
         return dest
     }
 
-    override suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean {
-        val source = from as? VfsPath.Cloud ?: return false
-        val dest = to as? VfsPath.Cloud ?: return false
-        if (source.accountId != dest.accountId) return false
-        api.copy(source.normalizedPath, dest.normalizedPath, overwrite)
-        return true
-    }
+    override suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean): Boolean =
+        transferWithin(from, to, overwrite, removeSource = false, cancelled = cancelled)
 
-    override suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean {
+    override suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean): Boolean =
+        transferWithin(from, to, overwrite, removeSource = true, cancelled = cancelled)
+
+    private fun transferWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, removeSource: Boolean, cancelled: () -> Boolean): Boolean {
         val source = from as? VfsPath.Cloud ?: return false
         val dest = to as? VfsPath.Cloud ?: return false
         if (source.accountId != dest.accountId) return false
-        api.move(source.normalizedPath, dest.normalizedPath, overwrite)
+        val sourcePath = cloudOf(source).normalizedPath.trimEnd('/')
+        val destPath = cloudOf(dest).normalizedPath.trimEnd('/')
+        check(sourcePath != destPath && !destPath.startsWith("$sourcePath/") && !sourcePath.startsWith("$destPath/")) { "transfer_overlap" }
+        if (cancelled()) throw InterruptedException("cancelled")
+        if (overwrite) {
+            api.replaceWithin(sourcePath, destPath, removeSource, cancelled)
+        } else if (removeSource) {
+            api.move(sourcePath, destPath, overwrite = false)
+        } else {
+            api.copy(sourcePath, destPath, overwrite = false)
+        }
         return true
     }
 

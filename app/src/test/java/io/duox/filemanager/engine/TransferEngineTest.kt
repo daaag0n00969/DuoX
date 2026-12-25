@@ -87,6 +87,25 @@ class TransferEngineTest {
     }
 
     @Test
+    fun cloudFolderReplaceRefusesBeforeCallingNativeApi() = runTest {
+        cloud.mkdirPath("/source/Foo")
+        cloud.write("/source/Foo/new.txt", "new")
+        cloud.mkdirPath("/dest/Foo")
+        cloud.write("/dest/Foo/old.txt", "old")
+        for (move in listOf(false, true)) {
+            val from = listOf(VfsPath.Cloud("default", "/source/Foo"))
+            val to = VfsPath.Cloud("default", "/dest")
+            val result = runCatching { if (move) transfer.move(from, to, ConflictPolicy.OVERWRITE) else transfer.copy(from, to, ConflictPolicy.OVERWRITE) }
+            assertThat(result.exceptionOrNull()?.message).isEqualTo("cloud_folder_replace_unsupported")
+            assertThat(cloud.serverCopies).isEmpty()
+            assertThat(cloud.read("/source/Foo/new.txt")).isEqualTo("new")
+            assertThat(cloud.read("/dest/Foo/old.txt")).isEqualTo("old")
+        }
+        transfer.copy(listOf(VfsPath.Cloud("default", "/source/Foo")), VfsPath.Cloud("default", "/dest"), ConflictPolicy.KEEP_BOTH)
+        assertThat(cloud.read("/dest/Foo (1)/new.txt")).isEqualTo("new")
+    }
+
+    @Test
     fun conflictSkipAndKeepBoth() = runTest {
         File(localRoot, "note.txt").writeText("local")
         cloud.mkdirPath("/Docs")
@@ -396,7 +415,7 @@ private class MemoryCloudProvider : FileSystemProvider {
         return VfsPath.Cloud("default", to)
     }
 
-    override suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean {
+    override suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean): Boolean {
         val source = cloudPath(from)
         val dest = cloudPath(to)
         serverCopies += source to dest
@@ -411,8 +430,8 @@ private class MemoryCloudProvider : FileSystemProvider {
         return true
     }
 
-    override suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean {
-        copyWithin(from, to, overwrite)
+    override suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean): Boolean {
+        copyWithin(from, to, overwrite, cancelled)
         delete(from)
         return true
     }

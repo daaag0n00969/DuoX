@@ -118,10 +118,14 @@ class TransferEngine(
         check(existing == null || overwrite) { "transfer_target_changed" }
         check(existing == null || existing.isDirectory == sourceItem.isDirectory) { "transfer_type_conflict" }
         if (source is VfsPath.Cloud && target is VfsPath.Cloud && source.accountId == target.accountId) {
+            // Never replace a folder via the native destructive overwrite API. A future
+            // tree transaction must be verified before supporting that operation.
+            if (existing != null && sourceItem.isDirectory) error("cloud_folder_replace_unsupported")
+            val replaceExisting = existing != null && overwrite
             val done = if (move) {
-                sourceProvider.moveWithin(source, target, overwrite)
+                sourceProvider.moveWithin(source, target, replaceExisting, cancelled)
             } else {
-                sourceProvider.copyWithin(source, target, overwrite)
+                sourceProvider.copyWithin(source, target, replaceExisting, cancelled)
             }
             if (done) return
         }

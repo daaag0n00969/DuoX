@@ -240,6 +240,66 @@ class YandexDiskProviderTest {
     }
 
     @Test
+    fun nativeFileReplaceCopyAndMoveVerifyStageAndRetainSourceUntilCommit() = runTest {
+        for (move in listOf(false, true)) {
+            val fixture = VerifiedUploadFixture(server).apply {
+                files["disk:/src.txt"] = "new".toByteArray()
+                files["disk:/dest.txt"] = "old".toByteArray()
+            }
+            server.dispatcher = fixture
+            val src = VfsPath.Cloud("default", "/src.txt")
+            val dst = VfsPath.Cloud("default", "/dest.txt")
+            if (move) provider.moveWithin(src, dst, true) else provider.copyWithin(src, dst, true)
+            assertThat(fixture.files.getValue("disk:/dest.txt").decodeToString()).isEqualTo("new")
+            assertThat(fixture.files.containsKey("disk:/src.txt")).isEqualTo(!move)
+            val commit = fixture.requests.indexOfFirst { it.contains("/resources/move") && it.contains("overwrite=true") }
+            val backup = fixture.requests.indexOfFirst { it.contains("/resources/copy") && it.contains(".duox-backup-") }
+            assertThat(backup).isAtLeast(0)
+            assertThat(commit).isGreaterThan(backup)
+            assertThat(fixture.requests.none { it.contains("/resources/move") && it.contains("from=disk%3A%2Fsrc.txt") }).isTrue()
+            if (move) {
+                val sourceDelete = fixture.requests.indexOfFirst { it.startsWith("DELETE") && it.contains("src.txt") }
+                assertThat(sourceDelete).isGreaterThan(commit)
+            }
+        }
+    }
+
+    @Test
+    fun nativeFileReplaceFailureRetainsOriginalSourceAndRecoverableDestination() = runTest {
+        for (move in listOf(false, true)) {
+            val fixture = VerifiedUploadFixture(server).apply {
+                failCommit = true
+                deleteOldOnFailedCommit = true
+                files["disk:/src.txt"] = "new".toByteArray()
+                files["disk:/dest.txt"] = "old".toByteArray()
+            }
+            server.dispatcher = fixture
+            val src = VfsPath.Cloud("default", "/src.txt")
+            val dst = VfsPath.Cloud("default", "/dest.txt")
+            val result = runCatching { if (move) provider.moveWithin(src, dst, true) else provider.copyWithin(src, dst, true) }
+            assertThat(result.isFailure).isTrue()
+            assertThat(fixture.files.getValue("disk:/src.txt").decodeToString()).isEqualTo("new")
+            assertThat(fixture.files.entries.single { it.key.contains(".duox-backup-") }.value.decodeToString()).isEqualTo("old")
+            assertThat(fixture.files.entries.single { it.key.contains(".duox-upload-") }.value.decodeToString()).isEqualTo("new")
+            assertThat(fixture.requests.none { it.startsWith("DELETE") }).isTrue()
+        }
+    }
+
+    @Test
+    fun nativeFolderReplaceFailsClosedWithoutMutatingEitherTree() = runTest {
+        for (move in listOf(false, true)) {
+            server.enqueue(MockResponse().setBody("""{"path":"disk:/src","name":"src","type":"dir"}"""))
+            server.enqueue(MockResponse().setBody("""{"path":"disk:/dest","name":"dest","type":"dir"}"""))
+            val src = VfsPath.Cloud("default", "/src")
+            val dst = VfsPath.Cloud("default", "/dest")
+            val result = runCatching { if (move) provider.moveWithin(src, dst, true) else provider.copyWithin(src, dst, true) }
+            assertThat(result.exceptionOrNull()?.message).isEqualTo("cloud_folder_replace_unsupported")
+            assertThat(server.takeRequest().method).isEqualTo("GET")
+            assertThat(server.takeRequest().method).isEqualTo("GET")
+        }
+    }
+
+    @Test
     fun quotaReadsUsedAndTotal() {
         server.enqueue(MockResponse().setBody("""{"used_space":10,"total_space":100,"trash_size":2}"""))
         val quota = provider.quota()

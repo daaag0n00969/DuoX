@@ -97,6 +97,33 @@ class YandexDiskApi(
         linkOp("/v1/disk/resources/move", from, to, overwrite)
     }
 
+    /** Same-account Replace is a verified server-side copy, not a destructive native move.
+     * Keep the original source until the staged replacement and its final destination match.
+     * Never attempt automatic destructive rollback of ambiguous remote state. */
+    internal fun replaceWithin(from: String, to: String, removeSource: Boolean, cancelled: () -> Boolean) {
+        if (cancelled()) throw InterruptedException("cancelled")
+        val source = stat(from) ?: error("transfer_source_changed")
+        val old = stat(to)
+        if (source.type == "dir" || old?.type == "dir") error("cloud_folder_replace_unsupported")
+        val expected = fingerprint(from) ?: error("cloud_download_unverified")
+        val prior = if (old != null) fingerprint(to) ?: error("cloud_upload_unverified") else null
+        val parent = to.substringBeforeLast('/', "").trimEnd('/')
+        val stage = "$parent/.duox-upload-${UUID.randomUUID()}"
+        if (cancelled()) throw InterruptedException("cancelled")
+        copy(from, stage, overwrite = false)
+        awaitContent(stage, expected, cancelled)
+        val stillOld = fingerprint(to)
+        check(if (prior == null) stat(to) == null else stillOld?.matches(prior) == true) { "transfer_target_changed" }
+        commitVerifiedStage(stage, to, expected, overwrite = prior != null, cancelled = cancelled, requiredPrior = prior)
+        if (removeSource) {
+            if (cancelled()) throw InterruptedException("cancelled")
+            check(fingerprint(to)?.matches(expected) == true) { "cloud_upload_unverified" }
+            check(fingerprint(from)?.matches(expected) == true) { "transfer_source_changed" }
+            if (cancelled()) throw InterruptedException("cancelled")
+            delete(from, permanently = false)
+        }
+    }
+
     fun upload(
         path: String,
         source: File,
@@ -127,8 +154,12 @@ class YandexDiskApi(
         expected: ContentFingerprint,
         overwrite: Boolean,
         cancelled: () -> Boolean,
+        requiredPrior: ContentFingerprint? = null,
     ) {
         val prior = stat(path)
+        if (requiredPrior != null) {
+            check(prior != null && samePath(prior.path, path) && prior.fingerprint()?.matches(requiredPrior) == true) { "transfer_target_changed" }
+        }
         check(prior == null || overwrite) { "transfer_target_changed" }
         val backup = if (prior != null) {
             // Yandex documents overwrite as deletion/replacement, not as an atomic exchange.

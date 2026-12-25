@@ -44,9 +44,11 @@ interface FileSystemProvider {
 
     suspend fun rename(path: VfsPath, newName: String): VfsPath
 
-    suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean = false
+    /** A provider may return true only after a completed native operation. Replace must
+     * retain a recoverable old version and verify the replacement before deleting a source. */
+    suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean = { false }): Boolean = false
 
-    suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean = false
+    suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean = { false }): Boolean = false
 
     suspend fun downloadTo(
         path: VfsPath,
