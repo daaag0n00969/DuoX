@@ -6,11 +6,13 @@ import io.duox.filemanager.domain.model.VfsPath
 import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.engine.Names
 import io.duox.filemanager.engine.vfs.ByteProgress
+import io.duox.filemanager.engine.vfs.ContentFingerprint
 import io.duox.filemanager.engine.vfs.FileSystemProvider
 import io.duox.filemanager.engine.vfs.SafeLocalReplace
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterInputStream
+import java.util.UUID
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -34,18 +36,26 @@ class YandexDiskProvider(
     }
 
     override suspend fun openRead(path: VfsPath): InputStream {
-        val temp = File(cacheDir, "read-${path.displayPath.hashCode().toUInt()}")
-        api.download(cloudOf(path).normalizedPath, temp, cancelled = { false }, progress = ByteProgress { _, _ -> })
-        val bytes = temp.readBytes()
-        temp.delete()
-        return ByteArrayInputStream(bytes)
+        val temp = File(cacheDir, "read-${UUID.randomUUID()}")
+        try {
+            downloadTo(path, temp, { false }, ByteProgress { _, _ -> })
+            // File-backed stream, not a full in-memory copy of a potentially large file.
+            return object : FilterInputStream(temp.inputStream()) {
+                override fun close() {
+                    try { super.close() } finally { temp.delete() }
+                }
+            }
+        } catch (failure: Exception) {
+            temp.delete()
+            throw failure
+        }
     }
 
     override suspend fun openWrite(path: VfsPath, sizeHint: Long): OutputStream {
         return object : ByteArrayOutputStream() {
             override fun close() {
                 super.close()
-                val temp = File(cacheDir, "write-${path.displayPath.hashCode().toUInt()}")
+                val temp = File(cacheDir, "write-${UUID.randomUUID()}")
                 temp.writeBytes(toByteArray())
                 try {
                     api.upload(
@@ -101,13 +111,12 @@ class YandexDiskProvider(
         cancelled: () -> Boolean,
         progress: ByteProgress,
     ) {
-        val expected = stat(path)?.size ?: -1L
-        val staging = File(destination.parentFile, ".duox-tmp-${java.util.UUID.randomUUID()}-${destination.name}")
+        val expected = fingerprint(path, cancelled)
+        val staging = File(destination.parentFile, ".duox-tmp-${UUID.randomUUID()}")
         try {
             api.download(cloudOf(path).normalizedPath, staging, cancelled, progress)
-            SafeLocalReplace.write(destination, if (expected >= 0L) expected else staging.length()) { output ->
-                staging.inputStream().use { input -> input.copyTo(output) }
-            }
+            check(expected.matches(ContentFingerprint.read(staging, cancelled))) { "cloud_download_unverified" }
+            SafeLocalReplace.copy(staging, destination, cancelled)
         } finally {
             staging.delete()
         }
@@ -118,8 +127,14 @@ class YandexDiskProvider(
         path: VfsPath,
         cancelled: () -> Boolean,
         progress: ByteProgress,
+        overwrite: Boolean,
     ) {
-        api.upload(cloudOf(path).normalizedPath, source, overwrite = true, cancelled, progress)
+        api.upload(cloudOf(path).normalizedPath, source, overwrite, cancelled, progress)
+    }
+
+    override suspend fun fingerprint(path: VfsPath, cancelled: () -> Boolean): ContentFingerprint {
+        if (cancelled()) throw InterruptedException("cancelled")
+        return api.fingerprint(cloudOf(path).normalizedPath) ?: error("cloud_download_unverified")
     }
 
     private fun toItem(dto: ResourceDto): FileItem {
@@ -142,5 +157,5 @@ class YandexDiskProvider(
     }
 
     private fun cloudOf(path: VfsPath): VfsPath.Cloud =
-        path as? VfsPath.Cloud ?: error("cloud_only")
+        (path as? VfsPath.Cloud)?.also { check(it.accountId == accountId) { "cloud_not_connected" } } ?: error("cloud_only")
 }

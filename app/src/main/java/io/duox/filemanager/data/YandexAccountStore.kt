@@ -45,9 +45,10 @@ class YandexAccountStore(
     fun currentToken(): String? = tokenStore.load()?.accessToken
 
     fun provider(): YandexDiskProvider? {
-        if (currentToken().isNullOrBlank()) return null
+        val token = currentToken()?.takeIf { it.isNotBlank() } ?: return null
         return YandexDiskProvider(
-            api = YandexDiskApi(tokenProvider = { currentToken() }),
+            // Existing operations fail closed after sign-out/account switch.
+            api = YandexDiskApi(tokenProvider = { token.takeIf { currentToken() == token } }),
             accountId = VfsPath.DEFAULT_CLOUD_ACCOUNT,
             cacheDir = cloudCache,
         )

@@ -30,7 +30,7 @@ object CloudErrors {
             507 -> NO_SPACE
             else -> FAILED
         }
-        return CloudException(code, body.ifBlank { code })
+        return CloudException(code)
     }
 
     fun fromThrowable(error: Throwable): CloudException {

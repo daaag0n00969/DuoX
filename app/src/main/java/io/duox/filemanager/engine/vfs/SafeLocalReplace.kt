@@ -4,6 +4,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.UUID
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /**
  * Writes a local file through a sibling temporary file and only replaces the
@@ -14,6 +16,7 @@ object SafeLocalReplace {
     fun write(
         destination: File,
         expectedSize: Long = -1L,
+        overwrite: Boolean = true,
         writer: (FileOutputStream) -> Unit,
     ) {
         val directory = destination.parentFile ?: error("Destination has no parent")
@@ -30,14 +33,7 @@ object SafeLocalReplace {
             if (expectedSize >= 0L && temp.length() != expectedSize) {
                 error("size_mismatch")
             }
-            replace(temp, destination, backup)
-        } catch (error: Exception) {
-            temp.delete()
-            if (backup.exists() && !destination.exists()) {
-                backup.renameTo(destination)
-            }
-            backup.delete()
-            throw error
+            replaceStaged(temp, destination, backup, overwrite)
         } finally {
             if (temp.exists()) temp.delete()
         }
@@ -48,9 +44,10 @@ object SafeLocalReplace {
         destination: File,
         cancelled: () -> Boolean = { false },
         progress: ByteProgress = ByteProgress { _, _ -> },
+        overwrite: Boolean = true,
     ) {
         source.inputStream().use { input ->
-            writeFrom(input, destination, source.length(), cancelled, progress)
+            writeFrom(input, destination, source.length(), cancelled, progress, overwrite)
         }
         destination.setLastModified(source.lastModified())
     }
@@ -61,8 +58,9 @@ object SafeLocalReplace {
         expectedSize: Long = -1L,
         cancelled: () -> Boolean = { false },
         progress: ByteProgress = ByteProgress { _, _ -> },
+        overwrite: Boolean = true,
     ) {
-        write(destination, expectedSize) { output ->
+        write(destination, expectedSize, overwrite) { output ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             var done = 0L
             while (true) {
@@ -73,20 +71,41 @@ object SafeLocalReplace {
                 done += read
                 progress.onBytes(done, expectedSize)
             }
+            if (cancelled()) throw InterruptedException("cancelled")
         }
     }
 
-    private fun replace(temp: File, destination: File, backup: File) {
-        if (destination.exists()) {
-            if (!destination.renameTo(backup)) error("Could not back up destination")
-            if (!temp.renameTo(destination)) {
-                backup.renameTo(destination)
-                temp.delete()
-                error("Could not replace destination")
+    /** A failed rollback must never destroy the only recoverable old file. */
+    internal fun replaceStaged(
+        temp: File,
+        destination: File,
+        backup: File,
+        overwrite: Boolean,
+        rename: (File, File) -> Boolean = { from, to ->
+            try { Files.move(from.toPath(), to.toPath()); true } catch (_: java.io.IOException) { false }
+        },
+    ) {
+        if (!overwrite) {
+            // No REPLACE_EXISTING: a file created after conflict resolution must survive.
+            Files.move(temp.toPath(), destination.toPath())
+            return
+        }
+        if (Files.exists(destination.toPath(), NOFOLLOW_LINKS)) {
+            check(Files.isRegularFile(destination.toPath(), NOFOLLOW_LINKS)) { "transfer_type_conflict" }
+            if (!rename(destination, backup)) error("Could not back up destination")
+            try {
+                // Don't clobber a new file appearing after the backup rename.
+                if (Files.exists(destination.toPath(), NOFOLLOW_LINKS) || !rename(temp, destination)) {
+                    error("Could not replace destination")
+                }
+            } catch (failure: Exception) {
+                if (!Files.exists(destination.toPath(), NOFOLLOW_LINKS) && rename(backup, destination)) throw failure
+                // Neither failed placement nor failed rollback authorizes deleting backup.
+                throw java.io.IOException("local_backup_retained", failure)
             }
             backup.delete()
-        } else if (!temp.renameTo(destination)) {
-            error("Could not place destination")
+        } else {
+            Files.move(temp.toPath(), destination.toPath())
         }
     }
 

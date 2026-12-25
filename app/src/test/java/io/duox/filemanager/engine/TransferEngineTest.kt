@@ -10,6 +10,7 @@ import io.duox.filemanager.engine.vfs.LocalFileSystemProvider
 import io.duox.filemanager.engine.vfs.SafeLocalReplace
 import io.duox.filemanager.engine.yandex.YandexDiskApi
 import io.duox.filemanager.engine.yandex.YandexDiskProvider
+import io.duox.filemanager.engine.yandex.VerifiedUploadFixture
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -158,21 +159,8 @@ class TransferEngineTest {
     fun localToCloudOverwriteUsesServerOverwriteAndNeverDeletesFirst() = runTest {
         val server = MockWebServer()
         server.start()
-        val requests = mutableListOf<String>()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                requests += "${request.method} ${request.path}"
-                val path = request.path.orEmpty()
-                return when {
-                    path.startsWith("/v1/disk/resources/upload") ->
-                        MockResponse().setBody("""{"href":"${server.url("/upload-target")}","method":"PUT"}""")
-                    path.startsWith("/upload-target") -> MockResponse().setResponseCode(201)
-                    path.startsWith("/v1/disk/resources?") || path.startsWith("/v1/disk/resources/") ->
-                        MockResponse().setBody("""{"name":"note.txt","path":"disk:/Docs/note.txt","type":"file","size":3}""")
-                    else -> MockResponse().setResponseCode(404)
-                }
-            }
-        }
+        val fixture = VerifiedUploadFixture(server).apply { files["disk:/Docs/note.txt"] = "old".toByteArray() }
+        server.dispatcher = fixture
         try {
             val engine = LocalFileEngine()
             val yandex = YandexDiskProvider(
@@ -186,8 +174,10 @@ class TransferEngineTest {
                 destinationDir = VfsPath.Cloud("default", "/Docs"),
                 policy = ConflictPolicy.OVERWRITE,
             )
-            assertThat(requests.any { it.startsWith("DELETE") }).isFalse()
-            assertThat(requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=true") }).isTrue()
+            assertThat(fixture.requests.none { it.startsWith("DELETE") }).isTrue()
+            assertThat(fixture.requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=false") }).isTrue()
+            assertThat(fixture.requests.any { it.contains("/v1/disk/resources/move") && it.contains("overwrite=true") }).isTrue()
+            assertThat(fixture.files.getValue("disk:/Docs/note.txt").decodeToString()).isEqualTo("new")
         } finally {
             server.shutdown()
         }
@@ -213,6 +203,95 @@ class TransferEngineTest {
         assertThat(source.readText()).isEqualTo("keep-source")
         assertThat(cloud.read("/Docs/note.txt")).isEqualTo("remote-old")
     }
+    @Test
+    fun acceptedUploadTimeoutDoesNotRemovePhoneSource() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val fixture = VerifiedUploadFixture(server).apply {
+                uploadCode = 202
+                neverFinalize = true
+                files["disk:/Docs/note.txt"] = "old".toByteArray()
+            }
+            server.dispatcher = fixture
+            val engine = LocalFileEngine()
+            val provider = YandexDiskProvider(
+                api = YandexDiskApi(tokenProvider = { "token" }, diskBaseUrl = server.url("/").toString(), sleeper = {}),
+                cacheDir = tmp.newFolder("pending-cloud"),
+            )
+            val xfer = TransferEngine(engine, LocalFileSystemProvider(engine), { provider }, tmp.newFolder("pending-transfer"))
+            val source = File(localRoot, "note.txt").apply { writeText("new") }
+            val result = runCatching { xfer.move(listOf(VfsPath.Local(source.absolutePath)), VfsPath.Cloud("default", "/Docs"), ConflictPolicy.OVERWRITE) }
+            assertThat(result.exceptionOrNull()?.message).isEqualTo("cloud_upload_unverified")
+            assertThat(source.readText()).isEqualTo("new")
+            assertThat(fixture.files.getValue("disk:/Docs/note.txt").decodeToString()).isEqualTo("old")
+        } finally { server.shutdown() }
+    }
+
+    @Test
+    fun confirmedUploadMoveRemovesSourceOnlyAfterCommit() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val source = File(localRoot, "note.txt").apply { writeText("new") }
+            val fixture = VerifiedUploadFixture(server).apply { uploadCode = 202; pendingPolls = 2 }
+            server.dispatcher = fixture
+            val engine = LocalFileEngine()
+            val provider = YandexDiskProvider(
+                api = YandexDiskApi(tokenProvider = { "token" }, diskBaseUrl = server.url("/").toString(), sleeper = {
+                    check(source.exists()) // During all pending status checks.
+                }),
+                cacheDir = tmp.newFolder("confirmed-cloud"),
+            )
+            val xfer = TransferEngine(engine, LocalFileSystemProvider(engine), { provider }, tmp.newFolder("confirmed-transfer"))
+            xfer.move(listOf(VfsPath.Local(source.absolutePath)), VfsPath.Cloud("default", "/Docs"), ConflictPolicy.KEEP_BOTH)
+            assertThat(source.exists()).isFalse()
+            assertThat(fixture.files.getValue("disk:/Docs/note.txt").decodeToString()).isEqualTo("new")
+        } finally { server.shutdown() }
+    }
+
+    @Test
+    fun sourceEditedDuringMoveDoesNotGetDeleted() = runTest {
+        val source = File(localRoot, "note.txt").apply { writeText("before") }
+        cloud.onUpload = { source.writeText("edited") }
+        val result = runCatching { transfer.move(listOf(VfsPath.Local(source.absolutePath)), VfsPath.Cloud("default", "/"), ConflictPolicy.OVERWRITE) }
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("transfer_source_changed")
+        assertThat(source.readText()).isEqualTo("edited")
+        assertThat(cloud.read("/note.txt")).isEqualTo("before")
+    }
+
+    @Test
+    fun addedFileDuringFolderCopyPreventsRecursiveSourceRemoval() = runTest {
+        val folder = File(localRoot, "Album").apply { mkdir() }
+        val first = File(folder, "a.txt").apply { writeText("before") }
+        cloud.onUpload = { File(folder, "new.txt").writeText("not copied") }
+        val result = runCatching { transfer.move(listOf(VfsPath.Local(folder.absolutePath)), VfsPath.Cloud("default", "/"), ConflictPolicy.OVERWRITE) }
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("transfer_source_changed")
+        assertThat(first.readText()).isEqualTo("before")
+        assertThat(File(folder, "new.txt").readText()).isEqualTo("not copied")
+    }
+
+    @Test
+    fun cancellingAfterUploadingDoesNotRemoveSource() = runTest {
+        val source = File(localRoot, "note.txt").apply { writeText("before") }
+        var cancelled = false
+        cloud.onUpload = { cancelled = true }
+        val result = runCatching { transfer.move(listOf(VfsPath.Local(source.absolutePath)), VfsPath.Cloud("default", "/"), ConflictPolicy.OVERWRITE, cancelled = { cancelled }) }
+        assertThat(result.isFailure).isTrue()
+        assertThat(source.readText()).isEqualTo("before")
+    }
+
+    @Test
+    fun cloudFileCannotReplaceLocalDirectory() = runTest {
+        cloud.write("/note.txt", "new")
+        val dest = File(localRoot, "note.txt").apply { mkdir() }
+        val existing = File(dest, "keep.txt").apply { writeText("old") }
+        val result = runCatching { transfer.move(listOf(VfsPath.Cloud("default", "/note.txt")), VfsPath.Local(localRoot.absolutePath), ConflictPolicy.OVERWRITE) }
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("transfer_type_conflict")
+        assertThat(existing.readText()).isEqualTo("old")
+        assertThat(cloud.read("/note.txt")).isEqualTo("new")
+    }
+
 }
 
 private class MemoryCloudProvider : FileSystemProvider {
@@ -222,6 +301,7 @@ private class MemoryCloudProvider : FileSystemProvider {
     val serverCopies = mutableListOf<Pair<String, String>>()
     var failDownload: Boolean = false
     var failUpload: Boolean = false
+    var onUpload: () -> Unit = {}
 
     fun write(path: String, text: String) {
         mkdirPath(path.substringBeforeLast('/', "/").ifBlank { "/" })
@@ -352,9 +432,11 @@ private class MemoryCloudProvider : FileSystemProvider {
         progress.onBytes(destination.length(), destination.length())
     }
 
-    override suspend fun uploadFrom(source: File, path: VfsPath, cancelled: () -> Boolean, progress: ByteProgress) {
+    override suspend fun uploadFrom(source: File, path: VfsPath, cancelled: () -> Boolean, progress: ByteProgress, overwrite: Boolean) {
         if (failUpload) throw IOException("upload failed")
+        check(overwrite || !exists(cloudPath(path)))
         write(cloudPath(path), source.readText())
+        onUpload()
         progress.onBytes(source.length(), source.length())
     }
 

@@ -212,7 +212,19 @@ class DualPaneViewModel(
     private fun openCloudFile(item: FileItem, paneId: PaneId) {
         val provider = cloudProvider() ?: return fail(CloudErrors.NOT_CONNECTED)
         val cacheFile = cloudCacheFile(item)
-        runOperation(OperationKind.COPY) {
+        runOperation(OperationKind.COPY, onSuccess = {
+            if (cacheFile.exists()) {
+                if (MimeTypes.isZip(item.name)) {
+                    when (engine.probeZip(cacheFile)) {
+                        ZipProbe.OK -> navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
+                        ZipProbe.ENCRYPTED -> fail("zip_encrypted")
+                        ZipProbe.INVALID -> fail("zip_invalid")
+                    }
+                } else {
+                    _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
+                }
+            }
+        }) {
             provider.downloadTo(
                 path = VfsPath.parse(item.path),
                 destination = cacheFile,
@@ -221,19 +233,6 @@ class DualPaneViewModel(
                     publishProgress(OperationProgress(OperationKind.COPY, item.name, 0, 1, done, total))
                 },
             )
-        }
-        viewModelScope.launch {
-            operationJob?.join()
-            if (!cacheFile.exists()) return@launch
-            if (MimeTypes.isZip(item.name)) {
-                when (engine.probeZip(cacheFile)) {
-                    ZipProbe.OK -> navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
-                    ZipProbe.ENCRYPTED -> fail("zip_encrypted")
-                    ZipProbe.INVALID -> fail("zip_invalid")
-                }
-            } else {
-                _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
-            }
         }
     }
 
@@ -255,7 +254,9 @@ class DualPaneViewModel(
         }
         val location = BrowseLocation.parse(item.path) as? BrowseLocation.Zip ?: return fail("zip_invalid")
         val cacheFile = nestedCacheFile(location)
-        runOperation(OperationKind.EXTRACT) {
+        runOperation(OperationKind.EXTRACT, onSuccess = {
+            if (cacheFile.exists()) navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
+        }) {
             engine.materializeZipEntry(
                 zipFile = java.io.File(location.zipPath),
                 innerPath = location.innerPath,
@@ -269,18 +270,14 @@ class DualPaneViewModel(
                 ZipProbe.INVALID -> error("zip_invalid")
             }
         }
-        viewModelScope.launch {
-            operationJob?.join()
-            if (cacheFile.exists() && engine.probeZip(cacheFile) == ZipProbe.OK) {
-                navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
-            }
-        }
     }
 
     private fun openVirtualFile(item: FileItem) {
         val location = BrowseLocation.parse(item.path) as? BrowseLocation.Zip ?: return fail("zip_invalid")
         val cacheFile = nestedCacheFile(location)
-        runOperation(OperationKind.EXTRACT) {
+        runOperation(OperationKind.EXTRACT, onSuccess = {
+            if (cacheFile.exists()) _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
+        }) {
             engine.materializeZipEntry(
                 zipFile = java.io.File(location.zipPath),
                 innerPath = location.innerPath,
@@ -288,11 +285,6 @@ class DualPaneViewModel(
                 cancelled = { operationCancelled },
                 progress = { publishProgress(it) },
             )
-        }
-        viewModelScope.launch {
-            operationJob?.join()
-            if (!cacheFile.exists()) return@launch
-            _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
         }
     }
 
@@ -632,9 +624,10 @@ class DualPaneViewModel(
 
     fun cancelOperation() {
         operationCancelled = true
-        conflictWaiter?.complete(ConflictPolicy.SKIP to true)
-        operationJob?.cancel()
-        _state.update { it.copy(progress = null, message = "cancelled") }
+        conflictWaiter?.complete(ConflictPolicy.SKIP to false)
+        conflictWaiter = null
+        showDialog { it.copy(conflict = null) }
+        // Do not release the operation slot until blocking IO has actually stopped.
     }
 
     fun pinCurrent() {
@@ -783,13 +776,16 @@ class DualPaneViewModel(
         }
     }
 
-    private fun runOperation(kind: OperationKind, block: suspend () -> Unit) {
+    private fun runOperation(kind: OperationKind, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
+        if (operationJob?.isCompleted == false) return fail("operation_busy")
         operationCancelled = false
         stickyConflict = null
-        operationJob?.cancel()
         _state.update { it.copy(progress = OperationProgress(kind, "", 0, 1)) }
         operationJob = viewModelScope.launch {
-            val result = runCatching { block() }
+            val result = runCatching {
+                withContext(Dispatchers.IO) { block() }
+                if (operationCancelled) throw InterruptedException("cancelled")
+            }
             _state.update { it.copy(progress = null) }
             result.onFailure { error ->
                 if (error is InterruptedException || error.message == "cancelled") {
@@ -799,6 +795,7 @@ class DualPaneViewModel(
                 }
             }.onSuccess {
                 _state.update { it.copy(message = "done") }
+                onSuccess()
             }
             clearSelection()
             refreshAll()

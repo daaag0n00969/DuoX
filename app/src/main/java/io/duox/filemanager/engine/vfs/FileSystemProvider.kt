@@ -28,6 +28,20 @@ interface FileSystemProvider {
 
     suspend fun delete(path: VfsPath)
 
+    /** The caller has verified the copy. Never remove an entire subtree as cleanup. */
+    suspend fun deleteTransferredFile(path: VfsPath) {
+        check(stat(path)?.isDirectory == false) { "transfer_source_changed" }
+        delete(path)
+    }
+
+    suspend fun deleteEmptyDirectory(path: VfsPath) {
+        check(stat(path)?.isDirectory == true && list(path).isEmpty()) { "transfer_source_changed" }
+        delete(path)
+    }
+
+    suspend fun fingerprint(path: VfsPath, cancelled: () -> Boolean): ContentFingerprint =
+        openRead(path).use { ContentFingerprint.read(it, cancelled) }
+
     suspend fun rename(path: VfsPath, newName: String): VfsPath
 
     suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean = false
@@ -53,7 +67,9 @@ interface FileSystemProvider {
         path: VfsPath,
         cancelled: () -> Boolean = { false },
         progress: ByteProgress = ByteProgress { _, _ -> },
+        overwrite: Boolean = false,
     ) {
+        check(overwrite || stat(path) == null) { "transfer_target_changed" }
         source.inputStream().use { input ->
             openWrite(path, source.length()).use { output ->
                 copyStreaming(input, output, cancelled, progress, source.length())

@@ -78,33 +78,15 @@ class YandexDiskProviderTest {
     fun uploadAndDownloadReportByteProgress() = runTest {
         val payload = "hello-cloud"
         val source = tmp.newFile("upload.txt").apply { writeText(payload) }
-        val uploaded = StringBuilder()
         val downloadBytes = mutableListOf<Long>()
         val uploadBytes = mutableListOf<Long>()
-
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.path.orEmpty()
-                return when {
-                    path.startsWith("/v1/disk/resources/upload") ->
-                        MockResponse().setBody("""{"href":"${server.url("/upload-target")}","method":"PUT"}""")
-                    path.startsWith("/upload-target") -> {
-                        uploaded.append(request.body.readUtf8())
-                        MockResponse().setResponseCode(201)
-                    }
-                    path.startsWith("/v1/disk/resources/download") ->
-                        MockResponse().setBody("""{"href":"${server.url("/download-target")}","method":"GET"}""")
-                    path.startsWith("/download-target") ->
-                        MockResponse().setBody(payload)
-                    else -> MockResponse().setResponseCode(404)
-                }
-            }
-        }
+        val fixture = VerifiedUploadFixture(server)
+        server.dispatcher = fixture
 
         provider.uploadFrom(source, VfsPath.Cloud("default", "/upload.txt"), progress = ByteProgress { done, _ ->
             uploadBytes += done
         })
-        assertThat(uploaded.toString()).isEqualTo(payload)
+        assertThat(fixture.files.getValue("disk:/upload.txt").decodeToString()).isEqualTo(payload)
         assertThat(uploadBytes.last()).isEqualTo(payload.length.toLong())
 
         val dest = tmp.newFile("download.txt")
@@ -177,10 +159,67 @@ class YandexDiskProviderTest {
             }
         }
         val source = tmp.newFile("note.txt").apply { writeText("new") }
-        val result = runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt")) }
+        val result = runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt"), overwrite = true) }
         assertThat(result.isFailure).isTrue()
         assertThat(requests.any { it.startsWith("DELETE") }).isFalse()
-        assertThat(requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=true") }).isTrue()
+        assertThat(requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=false") }).isTrue()
+    }
+
+    @Test
+    fun acceptedUploadWaitsForVerifiedStageBeforeReplacingSameSizedFile() = runTest {
+        val fixture = VerifiedUploadFixture(server).apply {
+            uploadCode = 202
+            pendingPolls = 2
+            files["disk:/note.txt"] = "old".toByteArray()
+        }
+        server.dispatcher = fixture
+        provider.uploadFrom(tmp.newFile("new.txt").apply { writeText("new") }, VfsPath.Cloud("default", "/note.txt"), overwrite = true)
+        assertThat(fixture.stageProbes).isEqualTo(3)
+        assertThat(fixture.files.getValue("disk:/note.txt").decodeToString()).isEqualTo("new")
+        assertThat(fixture.files.containsKey(fixture.stagePath)).isFalse()
+        assertThat(fixture.requests.none { it.startsWith("DELETE") }).isTrue()
+    }
+
+    @Test
+    fun wrongChecksumOrNeverFinalizedUploadKeepsOldDestination() = runTest {
+        for (corrupt in listOf(false, true)) {
+            val fixture = VerifiedUploadFixture(server).apply {
+                uploadCode = 202
+                neverFinalize = !corrupt
+                corruptStage = corrupt
+                files["disk:/note.txt"] = "old".toByteArray()
+            }
+            server.dispatcher = fixture
+            val source = tmp.newFile("input-$corrupt.txt").apply { writeText("new") }
+            val error = runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt"), overwrite = true) }.exceptionOrNull()
+            assertThat(error?.message).isEqualTo("cloud_upload_unverified")
+            assertThat(fixture.files.getValue("disk:/note.txt").decodeToString()).isEqualTo("old")
+            assertThat(fixture.requests.none { it.contains("/resources/move") }).isTrue()
+            assertThat(source.readText()).isEqualTo("new")
+        }
+    }
+
+    @Test
+    fun missingOperationStatusCannotReportSuccessAndRetainsStage() = runTest {
+        val fixture = VerifiedUploadFixture(server).apply { acceptedCommitWithoutStatus = true }
+        server.dispatcher = fixture
+        val source = tmp.newFile("input.txt").apply { writeText("abc") }
+        val result = runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt")) }
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("cloud_operation_unverified")
+        assertThat(fixture.files.getValue(fixture.stagePath).decodeToString()).isEqualTo("abc")
+        assertThat(source.readText()).isEqualTo("abc")
+    }
+
+    @Test
+    fun operationLinkCannotSendOAuthToAnotherOrigin() = runTest {
+        val other = MockWebServer()
+        other.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(202).setBody("""{"href":"${other.url("/v1/disk/operations/copy1")}"}"""))
+            val error = runCatching { provider.copyWithin(VfsPath.Cloud("default", "/a"), VfsPath.Cloud("default", "/b"), false) }.exceptionOrNull()
+            assertThat(error?.message).isEqualTo("cloud_operation_unverified")
+            assertThat(other.requestCount).isEqualTo(0)
+        } finally { other.shutdown() }
     }
 
     @Test
