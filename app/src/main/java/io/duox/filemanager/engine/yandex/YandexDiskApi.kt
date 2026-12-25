@@ -118,10 +118,41 @@ class YandexDiskApi(
         executeAbsolute(request, allow = setOf(201, 202), cancelled = cancelled)
         awaitContent(staging, expected, cancelled)
         if (cancelled()) throw InterruptedException("cancelled")
-        // If commit fails or is ambiguous, leave the verified stage recoverable and
-        // propagate failure. Neither the old target nor the source is explicitly deleted.
-        move(staging, path, overwrite)
+        commitVerifiedStage(staging, path, expected, overwrite, cancelled)
+    }
+
+    private fun commitVerifiedStage(
+        staging: String,
+        path: String,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+    ) {
+        val prior = stat(path)
+        check(prior == null || overwrite) { "transfer_target_changed" }
+        val backup = if (prior != null) {
+            // Yandex documents overwrite as deletion/replacement, not as an atomic exchange.
+            // Make a verified server-side copy of the old file before committing the new one.
+            check(prior.type == "file") { "transfer_type_conflict" }
+            val original = prior.fingerprint() ?: error("cloud_upload_unverified")
+            val pathParent = path.substringBeforeLast('/', "").trimEnd('/')
+            val recovery = "$pathParent/.duox-backup-${UUID.randomUUID()}"
+            if (cancelled()) throw InterruptedException("cancelled")
+            copy(path, recovery, overwrite = false)
+            awaitContent(recovery, original, cancelled)
+            check(fingerprint(path)?.matches(original) == true) { "transfer_target_changed" }
+            recovery
+        } else null
+        if (cancelled()) throw InterruptedException("cancelled")
+        // If commit is ambiguous, retain both recovery and staged objects where they exist.
+        // No destructive cleanup is attempted before the final content is confirmed.
+        move(staging, path, overwrite = backup != null)
         awaitContent(path, expected, cancelled)
+        if (backup != null && !cancelled()) {
+            // Trash rather than permanently delete the prior version. Failure to clean up
+            // is not failure of the verified write, and the recoverable backup remains.
+            runCatching { delete(backup, permanently = false) }
+        }
     }
 
     internal fun fingerprint(path: String): ContentFingerprint? = stat(path)?.let { resource ->

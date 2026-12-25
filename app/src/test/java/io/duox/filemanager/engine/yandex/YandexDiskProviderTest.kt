@@ -177,7 +177,7 @@ class YandexDiskProviderTest {
         assertThat(fixture.stageProbes).isEqualTo(3)
         assertThat(fixture.files.getValue("disk:/note.txt").decodeToString()).isEqualTo("new")
         assertThat(fixture.files.containsKey(fixture.stagePath)).isFalse()
-        assertThat(fixture.requests.none { it.startsWith("DELETE") }).isTrue()
+        assertThat(fixture.requests.filter { it.startsWith("DELETE") }.all { it.contains(".duox-backup-") && it.contains("permanently=false") }).isTrue()
     }
 
     @Test
@@ -220,6 +220,23 @@ class YandexDiskProviderTest {
             assertThat(error?.message).isEqualTo("cloud_operation_unverified")
             assertThat(other.requestCount).isEqualTo(0)
         } finally { other.shutdown() }
+    }
+
+    @Test
+    fun failedReplacementRetainsVerifiedOldVersionEvenIfServerRemovesTarget() = runTest {
+        val fixture = VerifiedUploadFixture(server).apply {
+            failCommit = true
+            deleteOldOnFailedCommit = true
+            files["disk:/note.txt"] = "old".toByteArray()
+        }
+        server.dispatcher = fixture
+        val source = tmp.newFile("input.txt").apply { writeText("new") }
+        assertThat(runCatching { provider.uploadFrom(source, VfsPath.Cloud("default", "/note.txt"), overwrite = true) }.isFailure).isTrue()
+        val backup = fixture.files.entries.single { it.key.contains(".duox-backup-") }
+        assertThat(backup.value.decodeToString()).isEqualTo("old")
+        assertThat(fixture.files.getValue(fixture.stagePath).decodeToString()).isEqualTo("new")
+        assertThat(source.readText()).isEqualTo("new")
+        assertThat(fixture.requests.none { it.startsWith("DELETE") }).isTrue()
     }
 
     @Test

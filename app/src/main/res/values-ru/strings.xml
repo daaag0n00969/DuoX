@@ -249,7 +249,7 @@
     <string name="transfer_type_conflict">Конфликт файла и папки. Выбери другое место назначения или «Вместе».</string>
     <string name="transfer_symlink">Символические ссылки не поддерживаются при переносе через облако.</string>
     <string name="local_backup_retained">Замена не удалась. Оригинал сохранён рядом в скрытом файле .duox-bak-.</string>
-    <string name="cloud_upload_unverified">Облачная запись не подтверждена. Перед повтором проверь назначение и скрытые файлы .duox-upload-.</string>
+    <string name="cloud_upload_unverified">Облачная запись не подтверждена. Перед повтором проверь назначение и скрытые файлы .duox-upload- и .duox-backup-.</string>
     <string name="cloud_download_unverified">Содержимое скачанного файла не подтверждено. Непроверенный исходник не удалён.</string>
     <string name="cloud_operation_unverified">Завершение облачной операции не подтверждено. Обнови список перед повтором.</string>
     <string name="operation_busy">Дождись завершения текущей операции с файлами.</string>

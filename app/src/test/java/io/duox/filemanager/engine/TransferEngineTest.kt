@@ -170,7 +170,7 @@ class TransferEngineTest {
                 destinationDir = VfsPath.Cloud("default", "/Docs"),
                 policy = ConflictPolicy.OVERWRITE,
             )
-            assertThat(fixture.requests.none { it.startsWith("DELETE") }).isTrue()
+            assertThat(fixture.requests.filter { it.startsWith("DELETE") }.all { it.contains(".duox-backup-") && it.contains("permanently=false") }).isTrue()
             assertThat(fixture.requests.any { it.contains("/v1/disk/resources/upload") && it.contains("overwrite=false") }).isTrue()
             assertThat(fixture.requests.any { it.contains("/v1/disk/resources/move") && it.contains("overwrite=true") }).isTrue()
             assertThat(fixture.files.getValue("disk:/Docs/note.txt").decodeToString()).isEqualTo("new")

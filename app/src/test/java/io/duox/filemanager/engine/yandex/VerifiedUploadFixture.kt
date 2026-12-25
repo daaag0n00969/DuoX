@@ -16,6 +16,7 @@ internal class VerifiedUploadFixture(private val server: MockWebServer) : Dispat
     var neverFinalize = false
     var corruptStage = false
     var failCommit = false
+    var deleteOldOnFailedCommit = false
     var acceptedCommitWithoutStatus = false
     var onPut: () -> Unit = {}
     var stageProbes = 0
@@ -46,13 +47,24 @@ internal class VerifiedUploadFixture(private val server: MockWebServer) : Dispat
                         files[path] = data
                     }
                 }
+                if (request.method == "DELETE") { files.remove(path); return MockResponse().setResponseCode(204) }
                 val bytes = files[path] ?: return MockResponse().setResponseCode(404)
                 val sig = ContentFingerprint.read(ByteArrayInputStream(bytes)) { false }
                 MockResponse().setBody("""{"path":"$path","name":"${path.substringAfterLast('/')}","type":"file","size":${sig.size},"md5":"${sig.md5}"}""")
             }
+            "/v1/disk/resources/copy" -> {
+                val from = url.queryParameter("from").orEmpty()
+                val bytes = files[from] ?: return MockResponse().setResponseCode(404)
+                if (path in files && url.queryParameter("overwrite") != "true") return MockResponse().setResponseCode(409)
+                files[path] = bytes.copyOf()
+                MockResponse().setResponseCode(201)
+            }
             "/v1/disk/resources/move" -> {
                 val from = url.queryParameter("from").orEmpty()
-                if (failCommit) return MockResponse().setResponseCode(500)
+                if (failCommit) {
+                    if (deleteOldOnFailedCommit) files.remove(path)
+                    return MockResponse().setResponseCode(500)
+                }
                 if (acceptedCommitWithoutStatus) return MockResponse().setResponseCode(202)
                 val bytes = files[from] ?: return MockResponse().setResponseCode(404)
                 if (path in files && url.queryParameter("overwrite") != "true") return MockResponse().setResponseCode(409)
