@@ -9,6 +9,7 @@ import io.duox.filemanager.engine.vfs.ByteProgress
 import io.duox.filemanager.engine.vfs.ContentFingerprint
 import io.duox.filemanager.engine.vfs.SafeLocalReplace
 import java.util.UUID
+import java.nio.file.Files
 import io.duox.filemanager.engine.vfs.FileSystemProvider
 import io.duox.filemanager.engine.vfs.LocalFileSystemProvider
 import kotlinx.coroutines.Dispatchers
@@ -17,11 +18,9 @@ import java.io.File
 
 /**
  * Cross-pane copy/move across local storage and cloud providers.
- * Local ↔ local still goes through [LocalFileEngine] so existing overlap
- * and conflict behaviour stays unchanged.
+ * The same checked copy/cleanup policy covers local and cloud transfers.
  */
 class TransferEngine(
-    private val localEngine: LocalFileEngine,
     private val localProvider: LocalFileSystemProvider,
     private val cloudProvider: () -> FileSystemProvider?,
     private val cacheDir: File,
@@ -53,24 +52,19 @@ class TransferEngine(
         progress: ProgressListener,
         move: Boolean,
     ) = withContext(Dispatchers.IO) {
-        if (sources.all { it is VfsPath.Local } && destinationDir is VfsPath.Local) {
-            val files = sources.map { File((it as VfsPath.Local).path) }
-            val dest = File(destinationDir.path)
-            if (move) {
-                localEngine.move(files, dest, policy, conflictHandler, cancelled, progress)
-            } else {
-                localEngine.copy(files, dest, policy, conflictHandler, cancelled, progress)
-            }
-            return@withContext
-        }
-
         // A transfer must not silently switch to another cloud account halfway through.
-        val cloud = cloudProvider() ?: error("cloud_not_connected")
+        val cloud = if (sources.any { it is VfsPath.Cloud } || destinationDir is VfsPath.Cloud) {
+            cloudProvider() ?: error("cloud_not_connected")
+        } else null
         val context = Providers(cloud)
         val kind = if (move) OperationKind.MOVE else OperationKind.COPY
         sources.forEach { source ->
             check(Names.isValid(source.name)) { "invalid_name" }
             ensureNoOverlap(source, destinationDir.child(source.name))
+        }
+        if (destinationDir is VfsPath.Local) {
+            val dir = File(destinationDir.path)
+            if (!dir.isDirectory && !dir.mkdirs()) error("transfer_type_conflict")
         }
         sources.forEachIndexed { index, source ->
             checkCancelled(cancelled)
@@ -87,10 +81,10 @@ class TransferEngine(
         progress.onProgress(OperationProgress(kind, "", sources.size, sources.size))
     }
 
-    private inner class Providers(private val cloud: FileSystemProvider) {
+    private inner class Providers(private val cloud: FileSystemProvider?) {
         fun forPath(path: VfsPath): FileSystemProvider = when (path) {
             is VfsPath.Local -> localProvider
-            is VfsPath.Cloud -> cloud
+            is VfsPath.Cloud -> cloud ?: error("cloud_not_connected")
             is VfsPath.ZipEntry -> error("zip_only")
         }
     }
@@ -119,7 +113,7 @@ class TransferEngine(
         checkCancelled(cancelled)
         val sourceProvider = context.forPath(source)
         val destProvider = context.forPath(target)
-        val sourceItem = sourceProvider.stat(source) ?: error("cloud_not_found")
+        val sourceItem = sourceProvider.stat(source) ?: error("transfer_source_changed")
         val existing = destProvider.stat(target)
         check(existing == null || overwrite) { "transfer_target_changed" }
         check(existing == null || existing.isDirectory == sourceItem.isDirectory) { "transfer_type_conflict" }
@@ -141,7 +135,7 @@ class TransferEngine(
                 check(Names.isValid(child.name)) { "invalid_name" }
                 // Derive child paths from the parent, not an arbitrary returned path.
                 val childSource = source.child(child.name)
-                check(VfsPath.parse(child.path).displayPath == childSource.displayPath) { "transfer_source_changed" }
+                check(child.path == childSource.displayPath) { "transfer_source_changed" }
                 transferOne(context, childSource, target.child(child.name), overwrite, false, records, cancelled, progress, kind, index, total)
             }
             records += CopiedItem(source, target, null, names)
@@ -154,13 +148,15 @@ class TransferEngine(
             progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
         }
         try {
-            if (source is VfsPath.Local && target is VfsPath.Cloud) {
+            if (source is VfsPath.Local && target is VfsPath.Local) {
+                SafeLocalReplace.copy(File(source.path), File(target.path), cancelled, bytesProgress, overwrite, expected)
+            } else if (source is VfsPath.Local && target is VfsPath.Cloud) {
                 destProvider.uploadFrom(File(source.path), target, cancelled, bytesProgress, overwrite)
             } else {
                 sourceProvider.downloadTo(source, temp, cancelled, bytesProgress)
                 check(expected.matches(ContentFingerprint.read(temp, cancelled))) { "cloud_download_unverified" }
                 if (target is VfsPath.Local) {
-                    SafeLocalReplace.copy(temp, File(target.path), cancelled, overwrite = overwrite)
+                    SafeLocalReplace.copy(temp, File(target.path), cancelled, overwrite = overwrite, expectedFingerprint = ContentFingerprint.read(temp, cancelled))
                 } else {
                     destProvider.uploadFrom(temp, target, cancelled, bytesProgress, overwrite)
                 }
@@ -252,9 +248,12 @@ class TransferEngine(
             check(from != to && !to.startsWith("$from/") && !from.startsWith("$to/")) { "transfer_overlap" }
         }
         if (source is VfsPath.Local && target is VfsPath.Local) {
-            val from = File(source.path).canonicalFile.path
-            val to = File(target.path).canonicalFile.path
-            check(from != to && !to.startsWith(from + File.separator) && !from.startsWith(to + File.separator)) {
+            val sourceFile = File(source.path)
+            val targetFile = File(target.path)
+            val from = sourceFile.canonicalFile.toPath()
+            val to = targetFile.canonicalFile.toPath()
+            check(!from.startsWith(to) && !to.startsWith(from) &&
+                !(sourceFile.exists() && targetFile.exists() && Files.isSameFile(sourceFile.toPath(), targetFile.toPath()))) {
                 "transfer_overlap"
             }
         }

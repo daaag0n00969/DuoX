@@ -318,12 +318,12 @@ private data class ApiResponse(val code: Int, val body: String, val href: String
 
 object YandexPaths {
     fun toDiskPath(path: String): String {
-        val clean = path.trim().removePrefix("disk:").trim('/')
+        val clean = path.removePrefix("disk:").trim('/')
         return if (clean.isEmpty()) "disk:/" else "disk:/$clean"
     }
 
     fun fromDiskPath(path: String): String {
-        val clean = path.removePrefix("disk:").trim()
+        val clean = path.removePrefix("disk:")
         return io.duox.filemanager.domain.model.VfsPath.normalizeCloudPath(clean.ifBlank { "/" })
     }
 

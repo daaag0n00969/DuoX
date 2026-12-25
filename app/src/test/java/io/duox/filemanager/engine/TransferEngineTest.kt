@@ -41,7 +41,6 @@ class TransferEngineTest {
         cloud = MemoryCloudProvider()
         val engine = LocalFileEngine()
         transfer = TransferEngine(
-            localEngine = engine,
             localProvider = LocalFileSystemProvider(engine),
             cloudProvider = { cloud },
             cacheDir = tmp.newFolder("cache"),
@@ -167,7 +166,7 @@ class TransferEngineTest {
                 api = YandexDiskApi(tokenProvider = { "token" }, diskBaseUrl = server.url("/").toString().trimEnd('/')),
                 cacheDir = tmp.newFolder("yd-cache"),
             )
-            val cloudTransfer = TransferEngine(engine, LocalFileSystemProvider(engine), { yandex }, tmp.newFolder("yd-xfer"))
+            val cloudTransfer = TransferEngine(LocalFileSystemProvider(engine), { yandex }, tmp.newFolder("yd-xfer"))
             val source = File(localRoot, "note.txt").apply { writeText("new") }
             cloudTransfer.copy(
                 sources = listOf(VfsPath.Local(source.absolutePath)),
@@ -219,7 +218,7 @@ class TransferEngineTest {
                 api = YandexDiskApi(tokenProvider = { "token" }, diskBaseUrl = server.url("/").toString(), sleeper = {}),
                 cacheDir = tmp.newFolder("pending-cloud"),
             )
-            val xfer = TransferEngine(engine, LocalFileSystemProvider(engine), { provider }, tmp.newFolder("pending-transfer"))
+            val xfer = TransferEngine(LocalFileSystemProvider(engine), { provider }, tmp.newFolder("pending-transfer"))
             val source = File(localRoot, "note.txt").apply { writeText("new") }
             val result = runCatching { xfer.move(listOf(VfsPath.Local(source.absolutePath)), VfsPath.Cloud("default", "/Docs"), ConflictPolicy.OVERWRITE) }
             assertThat(result.exceptionOrNull()?.message).isEqualTo("cloud_upload_unverified")
@@ -243,7 +242,7 @@ class TransferEngineTest {
                 }),
                 cacheDir = tmp.newFolder("confirmed-cloud"),
             )
-            val xfer = TransferEngine(engine, LocalFileSystemProvider(engine), { provider }, tmp.newFolder("confirmed-transfer"))
+            val xfer = TransferEngine(LocalFileSystemProvider(engine), { provider }, tmp.newFolder("confirmed-transfer"))
             xfer.move(listOf(VfsPath.Local(source.absolutePath)), VfsPath.Cloud("default", "/Docs"), ConflictPolicy.KEEP_BOTH)
             assertThat(source.exists()).isFalse()
             assertThat(fixture.files.getValue("disk:/Docs/note.txt").decodeToString()).isEqualTo("new")

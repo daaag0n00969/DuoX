@@ -164,4 +164,54 @@ class FileEngineOpsTest {
         assertThat(File(dest, names[0]).readText()).isEqualTo("new")
         assertThat(File(dest, names[1]).readText()).isEqualTo("old")
     }
+    @Test
+    fun moveRetainsSourceEditedDuringCopy() = runTest {
+        val src = File(root, "file.txt").apply { writeText("before") }
+        val dest = File(root, "dest").apply { mkdir() }
+        var edited = false
+        val result = runCatching {
+            engine.move(listOf(src), dest, ConflictPolicy.OVERWRITE, progress = { update ->
+                if (!edited && update.bytesDone > 0) {
+                    edited = true
+                    src.writeText("edited")
+                }
+            })
+        }
+        assertThat(edited).isTrue()
+        assertThat(result.isFailure).isTrue()
+        assertThat(src.readText()).isEqualTo("edited")
+    }
+
+    @Test
+    fun deletingDirectorySymlinkLeavesLinkedFilesUntouched() = runTest {
+        val real = File(root, "real").apply { mkdir() }
+        val file = File(real, "keep.txt").apply { writeText("keep") }
+        val selected = File(root, "selected").apply { mkdir() }
+        val link = Files.createSymbolicLink(File(selected, "link").toPath(), real.toPath())
+        engine.delete(listOf(selected))
+        assertThat(file.readText()).isEqualTo("keep")
+        assertThat(Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)).isFalse()
+        assertThat(selected.exists()).isFalse()
+    }
+
+    @Test
+    fun folderMoveNeverDeletesNewUncopiedFile() = runTest {
+        val source = File(root, "folder").apply { mkdir() }
+        val src = File(source, "file.txt").apply { writeText("old") }
+        val dest = File(root, "dest").apply { mkdir() }
+        var created = false
+        val result = runCatching {
+            engine.move(listOf(source), dest, ConflictPolicy.OVERWRITE, progress = { update ->
+                if (!created && update.bytesDone > 0) {
+                    created = true
+                    File(source, "new.txt").writeText("new")
+                }
+            })
+        }
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("transfer_source_changed")
+        assertThat(created).isTrue()
+        assertThat(src.readText()).isEqualTo("old")
+        assertThat(File(source, "new.txt").readText()).isEqualTo("new")
+    }
+
 }

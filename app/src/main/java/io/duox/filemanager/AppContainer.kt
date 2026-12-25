@@ -35,7 +35,6 @@ class AppContainer(context: Context) {
     val localProvider = LocalFileSystemProvider(localEngine)
     val vfsBrowser = VfsBrowser(fileEngine) { yandexAccount.provider() }
     val transferEngine = TransferEngine(
-        localEngine = localEngine,
         localProvider = localProvider,
         cloudProvider = { yandexAccount.provider() },
         cacheDir = transferCacheDir,

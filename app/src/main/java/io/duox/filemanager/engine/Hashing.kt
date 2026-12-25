@@ -1,6 +1,8 @@
 package io.duox.filemanager.engine
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.security.MessageDigest
 
 object Hashing {
@@ -19,7 +21,7 @@ object Hashing {
     }
 
     fun folderSize(root: File, cancelled: () -> Boolean = { false }): Long {
-        if (!root.exists()) return 0L
+        if (!Files.exists(root.toPath(), NOFOLLOW_LINKS) || Files.isSymbolicLink(root.toPath())) return 0L
         if (root.isFile) return root.length()
         var total = 0L
         val stack = ArrayDeque<File>()
@@ -29,7 +31,8 @@ object Hashing {
             val current = stack.removeLast()
             val children = current.listFiles() ?: continue
             for (child in children) {
-                if (child.isDirectory) stack.add(child) else total += child.length()
+                if (Files.isDirectory(child.toPath(), NOFOLLOW_LINKS)) stack.add(child)
+                else if (Files.isRegularFile(child.toPath(), NOFOLLOW_LINKS)) total += child.length()
             }
         }
         return total

@@ -94,7 +94,7 @@ sealed class VfsPath {
         }
 
         fun normalizeCloudPath(path: String): String {
-            val trimmed = path.trim().replace('\\', '/')
+            val trimmed = path // File names are exact; a trailing space is not an alias.
             if (trimmed.isEmpty() || trimmed == "/") return "/"
             val withSlash = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
             return withSlash.trimEnd('/').ifBlank { "/" }

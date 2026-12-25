@@ -10,12 +10,16 @@ import io.duox.filemanager.domain.model.OperationKind
 import io.duox.filemanager.domain.model.OperationProgress
 import io.duox.filemanager.domain.model.SortSpec
 import io.duox.filemanager.engine.vfs.SafeLocalReplace
+import io.duox.filemanager.engine.vfs.LocalFileSystemProvider
+import io.duox.filemanager.domain.model.VfsPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.FilterOutputStream
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Collections
@@ -66,7 +70,7 @@ class LocalFileEngine : FileEngine {
         cancelled: () -> Boolean,
         progress: ProgressListener,
     ) = withContext(Dispatchers.IO) {
-        transfer(sources, destinationDir, policy, conflictHandler, cancelled, progress, OperationKind.COPY, deleteSource = false)
+        localTransfers(destinationDir).copy(sources.map { VfsPath.Local(it.absolutePath) }, VfsPath.Local(destinationDir.absolutePath), policy, conflictHandler, cancelled, progress)
     }
 
     override suspend fun move(
@@ -77,7 +81,7 @@ class LocalFileEngine : FileEngine {
         cancelled: () -> Boolean,
         progress: ProgressListener,
     ) = withContext(Dispatchers.IO) {
-        transfer(sources, destinationDir, policy, conflictHandler, cancelled, progress, OperationKind.MOVE, deleteSource = true)
+        localTransfers(destinationDir).move(sources.map { VfsPath.Local(it.absolutePath) }, VfsPath.Local(destinationDir.absolutePath), policy, conflictHandler, cancelled, progress)
     }
 
     override suspend fun delete(
@@ -85,11 +89,11 @@ class LocalFileEngine : FileEngine {
         cancelled: () -> Boolean,
         progress: ProgressListener,
     ) = withContext(Dispatchers.IO) {
-        val files = flatten(targets)
+        val files = flatten(targets, cancelled)
         files.forEachIndexed { index, file ->
             checkCancelled(cancelled)
             progress.onProgress(OperationProgress(OperationKind.DELETE, file.name, index, files.size))
-            if (file.isDirectory) file.deleteRecursively() else file.delete()
+            Files.delete(file.toPath())
         }
         progress.onProgress(OperationProgress(OperationKind.DELETE, "", files.size, files.size))
     }
@@ -97,10 +101,8 @@ class LocalFileEngine : FileEngine {
     override fun rename(target: File, newName: String): File {
         require(Names.isValid(newName)) { "Invalid name" }
         val dest = File(target.parentFile, newName.trim())
-        if (dest.exists() && dest.absolutePath != target.absolutePath) {
-            error("Target already exists")
-        }
-        if (!target.renameTo(dest)) error("Rename failed")
+        if (dest.absolutePath == target.absolutePath) return target
+        Files.move(target.toPath(), dest.toPath())
         return dest
     }
 
@@ -139,26 +141,45 @@ class LocalFileEngine : FileEngine {
         cancelled: () -> Boolean,
         progress: ProgressListener,
     ) = withContext(Dispatchers.IO) {
-        zipFile.parentFile?.mkdirs()
-        val files = sources.flatMap { source ->
-            if (source.isDirectory) source.walkTopDown().filter { it.isFile }.map { source to it }.toList()
-            else listOf(source to source)
+        // A selected file/folder must never contain the archive being produced.
+        for (source in sources) {
+            checkCancelled(cancelled)
+            check(!zipFile.canonicalFile.toPath().startsWith(source.canonicalFile.toPath()) &&
+                !sameExistingFile(source, zipFile)) { "transfer_overlap" }
         }
-        ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zip ->
-            files.forEachIndexed { index, (root, file) ->
-                checkCancelled(cancelled)
-                progress.onProgress(OperationProgress(OperationKind.ZIP, file.name, index, files.size))
-                val entryName = if (root.isDirectory) {
-                    root.name + "/" + file.relativeTo(root).path.replace(File.separatorChar, '/')
-                } else {
-                    file.name
-                }
-                zip.putNextEntry(ZipEntry(entryName))
-                FileInputStream(file).use { input -> input.copyTo(zip) }
-                zip.closeEntry()
+        check(!Files.exists(zipFile.toPath(), NOFOLLOW_LINKS)) { "transfer_target_changed" }
+        val entries = mutableListOf<Pair<String, File>>()
+        fun collect(file: File, entry: String) {
+            checkCancelled(cancelled)
+            check(!Files.isSymbolicLink(file.toPath())) { "transfer_symlink" }
+            if (Files.isDirectory(file.toPath(), NOFOLLOW_LINKS)) {
+                entries += "$entry/" to file
+                val children = file.listFiles() ?: error("transfer_source_changed")
+                children.forEach { child -> collect(child, "$entry/${child.name}") }
+            } else {
+                check(Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) { "transfer_source_changed" }
+                entries += entry to file
             }
         }
-        progress.onProgress(OperationProgress(OperationKind.ZIP, zipFile.name, files.size, files.size))
+        sources.forEach { collect(it, it.name) }
+        check(entries.map { it.first }.toSet().size == entries.size) { "transfer_overlap" }
+        SafeLocalReplace.write(zipFile, overwrite = false, cancelled = cancelled) { output ->
+            // ZipOutputStream must finish without closing the outer staged file before fsync.
+            val wrapper = object : FilterOutputStream(output) {
+                override fun write(bytes: ByteArray, off: Int, len: Int) = out.write(bytes, off, len)
+                override fun close() = flush()
+            }
+            ZipOutputStream(wrapper).use { zip ->
+                entries.forEachIndexed { index, (entry, file) ->
+                    checkCancelled(cancelled)
+                    progress.onProgress(OperationProgress(OperationKind.ZIP, file.name, index, entries.size))
+                    zip.putNextEntry(ZipEntry(entry))
+                    if (!entry.endsWith('/')) FileInputStream(file).use { input -> copyStreaming(input, zip, cancelled) }
+                    zip.closeEntry()
+                }
+            }
+        }
+        progress.onProgress(OperationProgress(OperationKind.ZIP, zipFile.name, entries.size, entries.size))
     }
 
     override suspend fun extractZip(
@@ -192,8 +213,20 @@ class LocalFileEngine : FileEngine {
             // Check every output before opening any stream or asking about replacement.
             val outputs = selected.map { entry ->
                 checkCancelled(cancelled)
+                check(!entry.name.startsWith("/") && !entry.name.contains('\\') &&
+                    entry.name.split('/').none { it == ".." || it == "." }) { "zip_invalid" }
                 safeExtractTarget(destinationDir, relativeEntryName(entry.name, prefix)).also {
                     if (!entry.isDirectory) ensureArchiveIsNotReplaced(zipFile, it)
+                }
+            }
+            val outputPaths = outputs.map { it.canonicalFile.toPath() }
+            check(outputPaths.toSet().size == outputPaths.size) { "zip_invalid" }
+            val filePaths = selected.indices.filter { !selected[it].isDirectory }.map { outputPaths[it] }.toSet()
+            for (path in outputPaths) {
+                var ancestor = path.parent
+                while (ancestor != null) {
+                    check(ancestor !in filePaths) { "zip_invalid" }
+                    ancestor = ancestor.parent
                 }
             }
             selected.forEachIndexed { index, entry ->
@@ -201,7 +234,7 @@ class LocalFileEngine : FileEngine {
                 progress.onProgress(OperationProgress(OperationKind.EXTRACT, entry.name, index, selected.size))
                 val outFile = outputs[index]
                 if (entry.isDirectory) {
-                    outFile.mkdirs()
+                    if (!outFile.isDirectory && !outFile.mkdirs()) error("transfer_type_conflict")
                     return@forEachIndexed
                 }
                 outFile.parentFile?.mkdirs()
@@ -209,14 +242,8 @@ class LocalFileEngine : FileEngine {
                     ensureArchiveIsNotReplaced(zipFile, it)
                 } ?: return@forEachIndexed
                 try {
-                    zip.getInputStream(entry).use { input ->
-                        SafeLocalReplace.writeFrom(
-                            input = input,
-                            destination = target,
-                            expectedSize = entry.size,
-                            cancelled = cancelled,
-                        )
-                    }
+                    extractEntryVerified(zip, entry, target.file, target.overwrite, cancelled)
+
                 } catch (error: Exception) {
                     if (isEncryptedZip(error)) error("zip_encrypted")
                     throw error
@@ -248,7 +275,7 @@ class LocalFileEngine : FileEngine {
                 if (Wildcard.matches(child.name, query)) {
                     onMatch(toItem(child))
                 }
-                if (child.isDirectory) stack.add(child)
+                if (Files.isDirectory(child.toPath(), NOFOLLOW_LINKS)) stack.add(child)
             }
         }
     }
@@ -278,7 +305,8 @@ class LocalFileEngine : FileEngine {
     }
 
     override fun writeText(file: File, content: String) {
-        file.writeText(content)
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        SafeLocalReplace.write(file, bytes.size.toLong()) { it.write(bytes) }
     }
 
     override fun probeZip(file: File): ZipProbe {
@@ -311,24 +339,12 @@ class LocalFileEngine : FileEngine {
             } ?: error("zip_invalid")
             progress.onProgress(OperationProgress(OperationKind.EXTRACT, entry.name, 0, 1, 0L, entry.size.coerceAtLeast(0L)))
             try {
-                zip.getInputStream(entry).use { input ->
-                    FileOutputStream(destination).use { output ->
-                        copyStreaming(input, output, cancelled) { done ->
-                            progress.onProgress(
-                                OperationProgress(
-                                    OperationKind.EXTRACT,
-                                    entry.name,
-                                    0,
-                                    1,
-                                    done,
-                                    entry.size.coerceAtLeast(0L),
-                                ),
-                            )
-                        }
-                    }
+                ensureArchiveIsNotReplaced(zipFile, destination)
+                extractEntryVerified(zip, entry, destination, true, cancelled) { done ->
+                    progress.onProgress(OperationProgress(OperationKind.EXTRACT, entry.name, 0, 1, done, entry.size.coerceAtLeast(0L)))
                 }
+
             } catch (error: Exception) {
-                destination.delete()
                 if (isEncryptedZip(error)) error("zip_encrypted")
                 throw error
             }
@@ -389,46 +405,9 @@ class LocalFileEngine : FileEngine {
         return seen.values.toList()
     }
 
-    private suspend fun transfer(
-        sources: List<File>,
-        destinationDir: File,
-        policy: ConflictPolicy,
-        conflictHandler: ConflictHandler?,
-        cancelled: () -> Boolean,
-        progress: ProgressListener,
-        kind: OperationKind,
-        deleteSource: Boolean,
-    ) {
-        // Reject overlaps for the whole selection before creating any directories or showing a prompt.
-        val destinations = sources.map { source ->
-            checkCancelled(cancelled)
-            File(destinationDir, source.name).also { ensureTransferDoesNotOverlap(source, it) }
-        }
-        destinationDir.mkdirs()
-        sources.forEachIndexed { index, source ->
-            checkCancelled(cancelled)
-            progress.onProgress(OperationProgress(kind, source.name, index, sources.size))
-            val target = resolveConflict(source, destinations[index], policy, conflictHandler, cancelled) {
-                ensureTransferDoesNotOverlap(source, it)
-            } ?: return@forEachIndexed
-            if (deleteSource && source.renameTo(target)) {
-                return@forEachIndexed
-            }
-            copyRecursively(source, target, cancelled)
-            if (deleteSource) {
-                if (source.isDirectory) source.deleteRecursively() else source.delete()
-            }
-        }
-        progress.onProgress(OperationProgress(kind, "", sources.size, sources.size))
-    }
-
-    private fun ensureTransferDoesNotOverlap(source: File, target: File) {
-        val from = source.canonicalFile.toPath()
-        val to = target.canonicalFile.toPath()
-        check(!from.startsWith(to) && !to.startsWith(from) && !sameExistingFile(source, target)) {
-            "transfer_overlap"
-        }
-    }
+    private fun localTransfers(destinationDir: File) = TransferEngine(
+        LocalFileSystemProvider(this), { null }, destinationDir,
+    )
 
     private fun ensureArchiveIsNotReplaced(archive: File, target: File) {
         check(!archive.canonicalFile.toPath().startsWith(target.canonicalFile.toPath()) &&
@@ -440,6 +419,8 @@ class LocalFileEngine : FileEngine {
     private fun sameExistingFile(first: File, second: File): Boolean =
         first.exists() && second.exists() && Files.isSameFile(first.toPath(), second.toPath())
 
+    private data class LocalTarget(val file: File, val overwrite: Boolean)
+
     private suspend fun resolveConflict(
         source: File,
         desired: File,
@@ -447,9 +428,9 @@ class LocalFileEngine : FileEngine {
         handler: ConflictHandler?,
         cancelled: () -> Boolean,
         validateTarget: (File) -> Unit,
-    ): File? {
+    ): LocalTarget? {
         validateTarget(desired)
-        if (!Files.exists(desired.toPath(), NOFOLLOW_LINKS)) return desired
+        if (!Files.exists(desired.toPath(), NOFOLLOW_LINKS)) return LocalTarget(desired, false)
         // Explicit batch policies are used as supplied. ASK decisions are per item unless the
         // caller's handler remembers an explicit "apply to all" choice.
         val decided = if (policy == ConflictPolicy.ASK) {
@@ -464,30 +445,23 @@ class LocalFileEngine : FileEngine {
             ConflictPolicy.SKIP, ConflictPolicy.ASK -> null
             ConflictPolicy.OVERWRITE -> {
                 validateTarget(desired)
-                desired
+                LocalTarget(desired, true)
             }
-            ConflictPolicy.KEEP_BOTH -> Names.uniqueSibling(checkNotNull(desired.parentFile), desired.name)
-                .also(validateTarget)
+            ConflictPolicy.KEEP_BOTH -> LocalTarget(Names.uniqueSibling(checkNotNull(desired.parentFile), desired.name)
+                .also(validateTarget), false)
         }
     }
 
-    private fun copyRecursively(source: File, target: File, cancelled: () -> Boolean) {
-        checkCancelled(cancelled)
-        if (source.isDirectory) {
-            target.mkdirs()
-            source.listFiles()?.forEach { child ->
-                copyRecursively(child, File(target, child.name), cancelled)
-            }
-        } else {
-            target.parentFile?.mkdirs()
-            SafeLocalReplace.copy(source, target, cancelled)
-        }
-    }
-
-    private fun flatten(targets: List<File>): List<File> {
+    private fun flatten(targets: List<File>, cancelled: () -> Boolean): List<File> {
         val result = mutableListOf<File>()
+        val seen = mutableSetOf<String>()
         fun walk(file: File) {
-            if (file.isDirectory) file.listFiles()?.forEach { walk(it) }
+            checkCancelled(cancelled)
+            if (!seen.add(file.absoluteFile.normalize().path)) return
+            if (Files.isDirectory(file.toPath(), NOFOLLOW_LINKS)) {
+                val children = file.listFiles() ?: error("transfer_source_changed")
+                children.forEach { walk(it) }
+            }
             result += file
         }
         targets.forEach { walk(it) }
@@ -506,6 +480,23 @@ class LocalFileEngine : FileEngine {
 
     private fun checkCancelled(cancelled: () -> Boolean) {
         if (cancelled()) throw InterruptedException("cancelled")
+    }
+
+    private fun extractEntryVerified(
+        zip: ZipFile,
+        entry: ZipEntry,
+        destination: File,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+        onBytes: (Long) -> Unit = {},
+    ) {
+        val crc = CRC32()
+        SafeLocalReplace.write(destination, entry.size, overwrite, cancelled = cancelled) { output ->
+            CheckedInputStream(zip.getInputStream(entry), crc).use { input ->
+                copyStreaming(input, output, cancelled, onBytes)
+            }
+            check(entry.crc >= 0 && crc.value == entry.crc) { "zip_invalid" }
+        }
     }
 
     private fun copyStreaming(

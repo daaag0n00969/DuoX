@@ -17,6 +17,8 @@ object SafeLocalReplace {
         destination: File,
         expectedSize: Long = -1L,
         overwrite: Boolean = true,
+        expectedFingerprint: ContentFingerprint? = null,
+        cancelled: () -> Boolean = { false },
         writer: (FileOutputStream) -> Unit,
     ) {
         val directory = destination.parentFile ?: error("Destination has no parent")
@@ -33,6 +35,8 @@ object SafeLocalReplace {
             if (expectedSize >= 0L && temp.length() != expectedSize) {
                 error("size_mismatch")
             }
+            if (expectedFingerprint != null) check(expectedFingerprint.matches(ContentFingerprint.read(temp, cancelled))) { "transfer_source_changed" }
+            if (cancelled()) throw InterruptedException("cancelled")
             replaceStaged(temp, destination, backup, overwrite)
         } finally {
             if (temp.exists()) temp.delete()
@@ -45,9 +49,10 @@ object SafeLocalReplace {
         cancelled: () -> Boolean = { false },
         progress: ByteProgress = ByteProgress { _, _ -> },
         overwrite: Boolean = true,
+        expectedFingerprint: ContentFingerprint = ContentFingerprint.read(source, cancelled),
     ) {
         source.inputStream().use { input ->
-            writeFrom(input, destination, source.length(), cancelled, progress, overwrite)
+            writeFrom(input, destination, expectedFingerprint.size, cancelled, progress, overwrite, expectedFingerprint)
         }
         destination.setLastModified(source.lastModified())
     }
@@ -59,8 +64,9 @@ object SafeLocalReplace {
         cancelled: () -> Boolean = { false },
         progress: ByteProgress = ByteProgress { _, _ -> },
         overwrite: Boolean = true,
+        expectedFingerprint: ContentFingerprint? = null,
     ) {
-        write(destination, expectedSize, overwrite) { output ->
+        write(destination, expectedSize, overwrite, expectedFingerprint, cancelled) { output ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             var done = 0L
             while (true) {
