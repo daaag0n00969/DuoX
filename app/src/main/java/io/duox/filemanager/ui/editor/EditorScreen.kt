@@ -2,6 +2,8 @@ package io.duox.filemanager.ui.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,12 +41,14 @@ fun EditorScreen(
     path: String,
     viewModel: EditorViewModel,
     onBack: () -> Unit,
+    readOnly: Boolean = false,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmDiscard by remember { mutableStateOf(false) }
-    LaunchedEffect(path) { viewModel.load(path) }
+    LaunchedEffect(path, readOnly) { viewModel.load(path, readOnly) }
 
     fun requestBack() {
+        if (state.saving) return
         if (state.dirty) confirmDiscard = true else onBack()
     }
 
@@ -53,14 +57,14 @@ fun EditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(File(path).name.ifBlank { stringResource(R.string.editor_title) }) },
+                title = { Text(if (readOnly) stringResource(R.string.editor_preview) else File(path).name.ifBlank { stringResource(R.string.editor_title) }) },
                 navigationIcon = {
                     IconButton(onClick = ::requestBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.nav_back))
                     }
                 },
                 actions = {
-                    IconButton(onClick = viewModel::save, enabled = state.dirty && state.error == null) {
+                    if (!readOnly) IconButton(onClick = viewModel::save, enabled = state.dirty && !state.saving && !state.loading) {
                         Icon(Icons.Outlined.Save, stringResource(R.string.action_save))
                     }
                 },
@@ -71,18 +75,23 @@ fun EditorScreen(
             state.loading -> Text(stringResource(R.string.loading), Modifier.padding(padding).padding(16.dp))
             state.error == "too_large" -> Text(stringResource(R.string.editor_too_large), Modifier.padding(padding).padding(16.dp))
             state.error == "read" -> Text(stringResource(R.string.editor_read_error), Modifier.padding(padding).padding(16.dp))
-            state.error == "save" -> Text(stringResource(R.string.editor_save_error), Modifier.padding(padding).padding(16.dp))
             else -> {
-                OutlinedTextField(
-                    value = state.content,
-                    onValueChange = viewModel::onContentChange,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(8.dp)
-                        .verticalScroll(rememberScrollState()),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace),
-                )
+                Column(Modifier.fillMaxSize().padding(padding)) {
+                    if (state.saving) Text(stringResource(R.string.editor_saving), Modifier.padding(8.dp))
+                    if (state.error == "save") Text(stringResource(R.string.editor_save_error), Modifier.padding(8.dp))
+                    if (state.error == "changed") Text(stringResource(R.string.editor_changed), Modifier.padding(8.dp))
+                    OutlinedTextField(
+                        value = state.content,
+                        onValueChange = viewModel::onContentChange,
+                        readOnly = readOnly,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(8.dp)
+                            .verticalScroll(rememberScrollState()),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace),
+                    )
+                }
             }
         }
     }

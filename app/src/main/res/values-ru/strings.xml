@@ -253,4 +253,8 @@
     <string name="cloud_download_unverified">Содержимое скачанного файла не подтверждено. Непроверенный исходник не удалён.</string>
     <string name="cloud_operation_unverified">Завершение облачной операции не подтверждено. Обнови список перед повтором.</string>
     <string name="operation_busy">Дождись завершения текущей операции с файлами.</string>
+    <string name="editor_preview">Предпросмотр (только чтение)</string>
+    <string name="editor_saving">Сохранение…</string>
+    <string name="editor_changed">Файл изменён вне редактора. Твой текст остался здесь; скопируй его перед повторным открытием.</string>
+    <string name="copy_to_device_first">Сначала скопируй файл на устройство.</string>
 </resources>

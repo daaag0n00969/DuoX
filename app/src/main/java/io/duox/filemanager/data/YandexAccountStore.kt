@@ -59,6 +59,7 @@ class YandexAccountStore(
         _state.value = _state.value.copy(clientId = storedClientId())
     }
 
+    @Synchronized
     fun saveDebugToken(token: String) {
         val trimmed = token.trim()
         require(trimmed.isNotEmpty()) { "cloud_auth" }
@@ -67,6 +68,7 @@ class YandexAccountStore(
         _state.value = _state.value.copy(connected = true, error = null, pendingLogin = false)
     }
 
+    @Synchronized
     fun beginLogin(clientId: String = storedClientId()): PkceSession {
         val id = clientId.trim().ifBlank { storedClientId() }
         require(id.isNotBlank()) { "missing_client_id" }
@@ -85,53 +87,61 @@ class YandexAccountStore(
     }
 
     fun completeLogin(code: String, state: String): Boolean {
-        val session = pendingStore.load() ?: return false
-        if (state.isNotBlank() && session.state != state) return false
-        return exchangePending(code.trim())
+        val session = synchronized(this) { pendingStore.load() } ?: return false
+        if (!session.acceptsCallbackState(state) || code.isBlank()) return false
+        return exchangePending(code.trim(), session)
     }
 
     fun confirmVerificationCode(code: String): Boolean {
         val trimmed = code.trim()
         require(trimmed.isNotEmpty()) { "yandex_code_empty" }
-        if (pendingStore.load() == null) error("yandex_session_missing")
-        return exchangePending(trimmed)
+        val session = synchronized(this) { pendingStore.load() } ?: error("yandex_session_missing")
+        return exchangePending(trimmed, session)
     }
 
+    @Synchronized
     fun cancelPendingLogin() {
         pendingStore.clear()
         _state.value = _state.value.copy(pendingLogin = false)
     }
 
+    @Synchronized
     fun signOut() {
         tokenStore.clear()
         pendingStore.clear()
         _state.value = _state.value.copy(connected = false, quota = null, error = null, pendingLogin = false)
     }
 
-    private fun exchangePending(code: String): Boolean {
-        val session = pendingStore.load() ?: return false
+    private fun exchangePending(code: String, session: PendingPkce): Boolean {
         val tokens = oauth.exchangeCode(session.clientId, code, session.verifier)
-        tokenStore.save(tokens)
-        pendingStore.clear()
-        _state.value = _state.value.copy(
-            connected = true,
-            error = null,
-            clientId = session.clientId,
-            pendingLogin = false,
-        )
-        return true
+        // Network exchange must not resurrect a session after sign-out, cancel or a newer login.
+        return synchronized(this) {
+            if (pendingStore.load() != session) return@synchronized false
+            tokenStore.save(tokens)
+            pendingStore.clear()
+            _state.value = _state.value.copy(
+                connected = true,
+                error = null,
+                clientId = session.clientId,
+                pendingLogin = false,
+            )
+            true
+        }
     }
 
     fun refreshQuota() {
+        val token = currentToken()
         val provider = provider() ?: run {
             _state.value = _state.value.copy(connected = false, quota = null)
             return
         }
         runCatching { provider.quota() }
-            .onSuccess { quota -> _state.value = _state.value.copy(connected = true, quota = quota, error = null) }
-            .onFailure { error ->
-                _state.value = _state.value.copy(error = error.message ?: "cloud_failed")
-            }
+            .onSuccess { quota -> synchronized(this) {
+                if (currentToken() == token) _state.value = _state.value.copy(connected = true, quota = quota, error = null)
+            } }
+            .onFailure { error -> synchronized(this) {
+                if (currentToken() == token) _state.value = _state.value.copy(error = error.message ?: "cloud_failed")
+            } }
     }
 
     fun storedClientId(): String {

@@ -5,7 +5,9 @@ data class PendingPkce(
     val verifier: String,
     val state: String,
     val redirectUri: String,
-)
+) {
+    fun acceptsCallbackState(returned: String): Boolean = returned.isNotBlank() && state == returned
+}
 
 interface PendingPkceStore {
     fun save(session: PendingPkce)

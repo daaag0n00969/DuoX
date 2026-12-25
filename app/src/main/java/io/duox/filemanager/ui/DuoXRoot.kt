@@ -103,6 +103,7 @@ private fun DuoXNav(
                 onOpenSettings = { nav.navigate("settings") },
                 onOpenSearch = { root -> nav.navigate("search/${encode(root)}") },
                 onOpenEditor = { path -> nav.navigate("editor/${encode(path)}") },
+                onOpenPreview = { path -> nav.navigate("editor/${encode(path)}?preview=true") },
                 onToggleHidden = { settingsViewModel.setShowHidden(!settings.showHidden) },
             )
         }
@@ -127,8 +128,9 @@ private fun DuoXNav(
             )
         }
         composable(
-            route = "editor/{path}",
-            arguments = listOf(navArgument("path") { type = NavType.StringType }),
+            route = "editor/{path}?preview={preview}",
+            arguments = listOf(navArgument("path") { type = NavType.StringType },
+                navArgument("preview") { type = NavType.BoolType; defaultValue = false }),
         ) { entry ->
             val path = decode(entry.arguments?.getString("path").orEmpty())
             val editorViewModel: EditorViewModel = viewModel(factory = EditorViewModel.factory(container.fileEngine))
@@ -136,6 +138,7 @@ private fun DuoXNav(
                 path = path,
                 viewModel = editorViewModel,
                 onBack = { nav.popBackStack() },
+                readOnly = entry.arguments?.getBoolean("preview") ?: false,
             )
         }
     }

@@ -210,6 +210,7 @@ class DualPaneViewModel(
     }
 
     private fun openCloudFile(item: FileItem, paneId: PaneId) {
+        if (!Names.isValid(item.name)) return fail("invalid_name")
         val provider = cloudProvider() ?: return fail(CloudErrors.NOT_CONNECTED)
         val cacheFile = cloudCacheFile(item)
         runOperation(OperationKind.COPY, onSuccess = {
@@ -238,8 +239,8 @@ class DualPaneViewModel(
 
     private fun cloudCacheFile(item: FileItem): File {
         cloudOpenCacheDir.mkdirs()
-        val key = item.path.hashCode().toUInt().toString(16)
-        return File(cloudOpenCacheDir, "$key-${item.name}")
+        val folder = File(cloudOpenCacheDir, java.util.UUID.randomUUID().toString())
+        return File(folder, item.name)
     }
 
     private fun openZip(item: FileItem, paneId: PaneId) {
@@ -296,9 +297,9 @@ class DualPaneViewModel(
 
     private fun nestedCacheFile(location: BrowseLocation.Zip): java.io.File {
         archiveCacheDir.mkdirs()
-        val key = (location.zipPath + "!" + location.innerPath).hashCode().toUInt().toString(16)
-        val safeName = location.innerPath.substringAfterLast('/').ifBlank { "entry" }
-        return java.io.File(archiveCacheDir, "$key-$safeName")
+        val folder = File(archiveCacheDir, java.util.UUID.randomUUID().toString())
+        val safeName = location.innerPath.substringAfterLast('/').takeIf(Names::isValid) ?: "entry"
+        return File(folder, safeName)
     }
 
     fun goBack() = mutateActive { PaneReducer.goBack(it, it.activePane) }
@@ -397,6 +398,7 @@ class DualPaneViewModel(
     }
 
     fun createFolder(name: String) {
+        if (operationJob?.isCompleted == false) return fail("operation_busy")
         val parent = writableLocation() ?: return fail("need_other_pane")
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -419,6 +421,7 @@ class DualPaneViewModel(
     }
 
     fun createFile(name: String) {
+        if (operationJob?.isCompleted == false) return fail("operation_busy")
         val parent = writableDir() ?: return fail("need_other_pane")
         runCatching { engine.createFile(parent, name) }
             .onSuccess {
@@ -429,6 +432,7 @@ class DualPaneViewModel(
     }
 
     fun rename(name: String) {
+        if (operationJob?.isCompleted == false) return fail("operation_busy")
         val selected = selectedItems()
         if (selected.size != 1) return fail("need_selection")
         val item = selected.first()
@@ -451,6 +455,7 @@ class DualPaneViewModel(
     }
 
     fun batchRename(spec: BatchRenameSpec) {
+        if (operationJob?.isCompleted == false) return fail("operation_busy")
         val selected = selectedFiles()
         if (selected.isEmpty()) return fail("need_selection")
         runCatching { engine.batchRename(selected, spec) }
@@ -800,19 +805,28 @@ class DualPaneViewModel(
             clearSelection()
             refreshAll()
             if (_state.value.yandex.connected) {
-                withContext(Dispatchers.IO) { yandex.refreshQuota() }
+                viewModelScope.launch(Dispatchers.IO) { yandex.refreshQuota() }
             }
         }
     }
 
     private fun conflictHandler() = ConflictHandler { conflict ->
-        stickyConflict?.let { return@ConflictHandler it }
-        val waiter = CompletableDeferred<Pair<ConflictPolicy, Boolean>>()
-        conflictWaiter = waiter
-        _state.update { it.copy(dialogs = it.dialogs.copy(conflict = conflict)) }
-        val (policy, applyAll) = waiter.await()
-        if (applyAll) stickyConflict = policy
-        policy
+        withContext(Dispatchers.Main.immediate) {
+            if (operationCancelled) throw InterruptedException("cancelled")
+            stickyConflict?.let { return@withContext it }
+            val waiter = CompletableDeferred<Pair<ConflictPolicy, Boolean>>()
+            conflictWaiter = waiter
+            _state.update { it.copy(dialogs = it.dialogs.copy(conflict = conflict)) }
+            try {
+                val (policy, applyAll) = waiter.await()
+                if (operationCancelled) throw InterruptedException("cancelled")
+                if (applyAll) stickyConflict = policy
+                policy
+            } finally {
+                if (conflictWaiter === waiter) conflictWaiter = null
+                showDialog { it.copy(conflict = null) }
+            }
+        }
     }
 
     private fun publishProgress(progress: OperationProgress) {

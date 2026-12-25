@@ -253,4 +253,8 @@
     <string name="cloud_download_unverified">Downloaded content could not be verified. No unverified source was deleted.</string>
     <string name="cloud_operation_unverified">Cloud operation completion could not be verified. Refresh before retrying.</string>
     <string name="operation_busy">Wait for the current file operation to finish.</string>
+    <string name="editor_preview">Preview — read only</string>
+    <string name="editor_saving">Saving…</string>
+    <string name="editor_changed">File changed outside the editor. Your text remains here; copy it before reopening the file.</string>
+    <string name="copy_to_device_first">Copy the file to the device first.</string>
 </resources>

@@ -68,4 +68,24 @@ class YandexOAuthTest {
         store.clear()
         assertThat(store.load()).isNull()
     }
+    @Test
+    fun callbackRequiresExactNonemptyState() {
+        val session = PendingPkce("public-id", "verifier", "expected-state", YandexOAuth.REDIRECT_URI)
+        assertThat(session.acceptsCallbackState("")).isFalse()
+        assertThat(session.acceptsCallbackState("wrong")).isFalse()
+        assertThat(session.acceptsCallbackState("expected-state")).isTrue()
+    }
+
+    @Test
+    fun tokenPostDoesNotFollowRedirectOrLeakCodeVerifier() {
+        val other = MockWebServer()
+        other.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", other.url("/token")))
+            val oauth = YandexOAuth(tokenBase = server.url("/token").toString())
+            assertThat(runCatching { oauth.exchangeCode("public-id", "code", "verifier") }.isFailure).isTrue()
+            assertThat(other.requestCount).isEqualTo(0)
+        } finally { other.shutdown() }
+    }
+
 }

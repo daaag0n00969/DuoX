@@ -74,12 +74,13 @@ class YandexOAuth(
             .add("redirect_uri", redirectUri)
             .build()
         val request = Request.Builder().url(tokenBase.toHttpUrl()).post(body).build()
-        http.newCall(request).execute().use { response ->
+        http.newBuilder().followRedirects(false).build().newCall(request).execute().use { response ->
             val payload = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
+            if (response.code != 200) {
                 throw CloudErrors.fromHttp(response.code, payload)
             }
             val dto = json.decodeFromString(TokenResponse.serializer(), payload)
+            require(dto.accessToken.isNotBlank()) { "cloud_auth" }
             return OAuthTokens(
                 accessToken = dto.accessToken,
                 refreshToken = dto.refreshToken,
