@@ -244,4 +244,19 @@
     <string name="drop_title">Drop on the other pane</string>
     <string name="drop_message">Copy or move %1$d item(s) to the other pane?</string>
     <string name="drop_on_other_pane">Drop here for the other pane</string>
+    <string name="transfer_source_changed">The source changed during transfer. Unverified originals were not removed.</string>
+    <string name="transfer_target_changed">A destination appeared during transfer. Retry and confirm the conflict.</string>
+    <string name="preview_cache_full">Preview cache is full. Copy the file to a regular storage folder instead, or clear the app cache after closing previews.</string>
+    <string name="cloud_folder_replace_unsupported">Replacing an existing cloud folder is not supported safely yet. Choose Skip or Keep both.</string>
+    <string name="transfer_type_conflict">File and folder conflict. Choose another destination or Keep both.</string>
+    <string name="transfer_symlink">Symbolic links are not supported for cloud transfers.</string>
+    <string name="local_backup_retained">Replacement failed. The original is retained in a hidden .duox-bak- file beside the destination.</string>
+    <string name="cloud_upload_unverified">Cloud write was not verified. Check the destination and hidden .duox-upload- or .duox-backup- files before retrying.</string>
+    <string name="cloud_download_unverified">Downloaded content could not be verified. No unverified source was deleted.</string>
+    <string name="cloud_operation_unverified">Cloud operation completion could not be verified. Refresh before retrying.</string>
+    <string name="operation_busy">Wait for the current file operation to finish.</string>
+    <string name="editor_preview">Preview — read only</string>
+    <string name="editor_saving">Saving…</string>
+    <string name="editor_changed">File changed outside the editor. Your text remains here; copy it before reopening the file.</string>
+    <string name="copy_to_device_first">Copy the file to the device first.</string>
 </resources>

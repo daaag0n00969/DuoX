@@ -28,11 +28,27 @@ interface FileSystemProvider {
 
     suspend fun delete(path: VfsPath)
 
+    /** The caller has verified the copy. Never remove an entire subtree as cleanup. */
+    suspend fun deleteTransferredFile(path: VfsPath) {
+        check(stat(path)?.isDirectory == false) { "transfer_source_changed" }
+        delete(path)
+    }
+
+    suspend fun deleteEmptyDirectory(path: VfsPath) {
+        check(stat(path)?.isDirectory == true && list(path).isEmpty()) { "transfer_source_changed" }
+        delete(path)
+    }
+
+    suspend fun fingerprint(path: VfsPath, cancelled: () -> Boolean): ContentFingerprint =
+        openRead(path).use { ContentFingerprint.read(it, cancelled) }
+
     suspend fun rename(path: VfsPath, newName: String): VfsPath
 
-    suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean = false
+    /** A provider may return true only after a completed native operation. Replace must
+     * retain a recoverable old version and verify the replacement before deleting a source. */
+    suspend fun copyWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean = { false }): Boolean = false
 
-    suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean): Boolean = false
+    suspend fun moveWithin(from: VfsPath, to: VfsPath, overwrite: Boolean, cancelled: () -> Boolean = { false }): Boolean = false
 
     suspend fun downloadTo(
         path: VfsPath,
@@ -48,12 +64,37 @@ interface FileSystemProvider {
         }
     }
 
+    /** Verified download to a user-selected destination, preserving its old contents until
+     * the bytes match the caller's source fingerprint. Providers can stream directly into
+     * the final directory's staging file; generic providers use a second checked stage. */
+    suspend fun downloadVerifiedTo(
+        path: VfsPath,
+        destination: java.io.File,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+        progress: ByteProgress,
+    ) {
+        val parent = destination.parentFile ?: error("transfer_type_conflict")
+        parent.mkdirs()
+        val candidate = java.io.File(parent, ".duox-tmp-${java.util.UUID.randomUUID()}")
+        try {
+            downloadTo(path, candidate, cancelled, progress)
+            check(expected.matches(ContentFingerprint.read(candidate, cancelled))) { "cloud_download_unverified" }
+            SafeLocalReplace.copy(candidate, destination, cancelled, overwrite = overwrite, expectedFingerprint = expected)
+        } finally {
+            candidate.delete()
+        }
+    }
+
     suspend fun uploadFrom(
         source: java.io.File,
         path: VfsPath,
         cancelled: () -> Boolean = { false },
         progress: ByteProgress = ByteProgress { _, _ -> },
+        overwrite: Boolean = false,
     ) {
+        check(overwrite || stat(path) == null) { "transfer_target_changed" }
         source.inputStream().use { input ->
             openWrite(path, source.length()).use { output ->
                 copyStreaming(input, output, cancelled, progress, source.length())

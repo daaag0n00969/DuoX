@@ -2,6 +2,9 @@ package io.duox.filemanager.engine.yandex
 
 import io.duox.filemanager.domain.model.CloudQuota
 import io.duox.filemanager.engine.vfs.ByteProgress
+import io.duox.filemanager.engine.vfs.ContentFingerprint
+import io.duox.filemanager.engine.vfs.SafeLocalReplace
+import java.util.UUID
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -25,6 +28,8 @@ class YandexDiskApi(
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     private val diskRoot = diskBaseUrl.trimEnd('/').toHttpUrl()
+    private val apiHttp = http.newBuilder().followRedirects(false).build()
+    private val signedDownloadHttp = http.newBuilder().followSslRedirects(false).build()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun quota(): CloudQuota {
@@ -43,26 +48,34 @@ class YandexDiskApi(
     fun listAll(path: String, pageSize: Int = 100): List<ResourceDto> {
         val items = mutableListOf<ResourceDto>()
         var offset = 0
+        var expectedTotal: Int? = null
         while (true) {
             val url = resourceUrl("/v1/disk/resources", path).newBuilder()
                 .addQueryParameter("limit", pageSize.toString())
                 .addQueryParameter("offset", offset.toString())
                 .build()
             val dto = getJson(url, ResourceDto.serializer())
-            val page = dto.embedded?.items.orEmpty()
+            val embedded = dto.embedded ?: error("transfer_source_changed")
+            val page = embedded.items
+            if (expectedTotal != null && expectedTotal != embedded.total) error("transfer_source_changed")
+            expectedTotal = embedded.total
+            if (embedded.offset != offset || (page.isEmpty() && offset < embedded.total)) error("transfer_source_changed")
             items += page
-            val total = dto.embedded?.total ?: items.size
             offset += page.size
-            if (page.isEmpty() || offset >= total) break
+            if (offset > embedded.total) error("transfer_source_changed")
+            if (offset == embedded.total) break
         }
+        if (items.map { it.path }.toSet().size != items.size) error("transfer_source_changed")
         return items
     }
+
 
     fun mkdir(path: String) {
         val request = authorized(
             Request.Builder().url(resourceUrl("/v1/disk/resources", path)).put(EMPTY_BODY),
         )
-        execute(request, allow = setOf(201, 409))
+        val response = execute(request, allow = setOf(201, 409))
+        if (response.code == 409 && stat(path)?.type != "dir") error("transfer_type_conflict")
     }
 
     fun delete(path: String, permanently: Boolean = false) {
@@ -84,6 +97,33 @@ class YandexDiskApi(
         linkOp("/v1/disk/resources/move", from, to, overwrite)
     }
 
+    /** Same-account Replace is a verified server-side copy, not a destructive native move.
+     * Keep the original source until the staged replacement and its final destination match.
+     * Never attempt automatic destructive rollback of ambiguous remote state. */
+    internal fun replaceWithin(from: String, to: String, removeSource: Boolean, cancelled: () -> Boolean) {
+        if (cancelled()) throw InterruptedException("cancelled")
+        val source = stat(from) ?: error("transfer_source_changed")
+        val old = stat(to)
+        if (source.type == "dir" || old?.type == "dir") error("cloud_folder_replace_unsupported")
+        val expected = fingerprint(from) ?: error("cloud_download_unverified")
+        val prior = if (old != null) fingerprint(to) ?: error("cloud_upload_unverified") else null
+        val parent = to.substringBeforeLast('/', "").trimEnd('/')
+        val stage = "$parent/.duox-upload-${UUID.randomUUID()}"
+        if (cancelled()) throw InterruptedException("cancelled")
+        copy(from, stage, overwrite = false)
+        awaitContent(stage, expected, cancelled)
+        val stillOld = fingerprint(to)
+        check(if (prior == null) stat(to) == null else stillOld?.matches(prior) == true) { "transfer_target_changed" }
+        commitVerifiedStage(stage, to, expected, overwrite = prior != null, cancelled = cancelled, requiredPrior = prior)
+        if (removeSource) {
+            if (cancelled()) throw InterruptedException("cancelled")
+            check(fingerprint(to)?.matches(expected) == true) { "cloud_upload_unverified" }
+            check(fingerprint(from)?.matches(expected) == true) { "transfer_source_changed" }
+            if (cancelled()) throw InterruptedException("cancelled")
+            delete(from, permanently = false)
+        }
+    }
+
     fun upload(
         path: String,
         source: File,
@@ -91,35 +131,101 @@ class YandexDiskApi(
         cancelled: () -> Boolean,
         progress: ByteProgress,
     ) {
-        val url = resourceUrl("/v1/disk/resources/upload", path).newBuilder()
-            .addQueryParameter("overwrite", overwrite.toString())
+        // A unique sibling prevents the existing destination being mistaken for our upload
+        // (including equal-size old content). Only a verified stage may replace the target.
+        val expected = ContentFingerprint.read(source, cancelled)
+        val parent = path.substringBeforeLast('/', "").trimEnd('/')
+        val staging = "$parent/.duox-upload-${UUID.randomUUID()}"
+        val url = resourceUrl("/v1/disk/resources/upload", staging).newBuilder()
+            .addQueryParameter("overwrite", "false")
             .build()
         val link = getJson(url, LinkDto.serializer())
         val body = ProgressFileBody(source, cancelled, progress)
-        val request = Request.Builder().url(link.href).put(body).build()
+        val request = Request.Builder().url(signedUrl(link, "PUT")).put(body).build()
         executeAbsolute(request, allow = setOf(201, 202), cancelled = cancelled)
+        awaitContent(staging, expected, cancelled)
+        if (cancelled()) throw InterruptedException("cancelled")
+        commitVerifiedStage(staging, path, expected, overwrite, cancelled)
     }
+
+    private fun commitVerifiedStage(
+        staging: String,
+        path: String,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+        requiredPrior: ContentFingerprint? = null,
+    ) {
+        val prior = stat(path)
+        if (requiredPrior != null) {
+            check(prior != null && samePath(prior.path, path) && prior.fingerprint()?.matches(requiredPrior) == true) { "transfer_target_changed" }
+        }
+        check(prior == null || overwrite) { "transfer_target_changed" }
+        val backup = if (prior != null) {
+            // Yandex documents overwrite as deletion/replacement, not as an atomic exchange.
+            // Make a verified server-side copy of the old file before committing the new one.
+            check(prior.type == "file") { "transfer_type_conflict" }
+            val original = prior.fingerprint() ?: error("cloud_upload_unverified")
+            val pathParent = path.substringBeforeLast('/', "").trimEnd('/')
+            val recovery = "$pathParent/.duox-backup-${UUID.randomUUID()}"
+            if (cancelled()) throw InterruptedException("cancelled")
+            copy(path, recovery, overwrite = false)
+            awaitContent(recovery, original, cancelled)
+            check(fingerprint(path)?.matches(original) == true) { "transfer_target_changed" }
+            recovery
+        } else null
+        if (cancelled()) throw InterruptedException("cancelled")
+        // If commit is ambiguous, retain both recovery and staged objects where they exist.
+        // No destructive cleanup is attempted before the final content is confirmed.
+        move(staging, path, overwrite = backup != null)
+        awaitContent(path, expected, cancelled)
+        if (backup != null && !cancelled()) {
+            // Trash rather than permanently delete the prior version. Failure to clean up
+            // is not failure of the verified write, and the recoverable backup remains.
+            runCatching { delete(backup, permanently = false) }
+        }
+    }
+
+    internal fun fingerprint(path: String): ContentFingerprint? = stat(path)?.let { resource ->
+        if (resource.type != "file" || resource.size < 0 || !samePath(resource.path, path)) null
+        else resource.fingerprint()
+    }
+
+    private fun awaitContent(path: String, expected: ContentFingerprint, cancelled: () -> Boolean) {
+        repeat(30) { attempt ->
+            if (cancelled()) throw InterruptedException("cancelled")
+            if (fingerprint(path)?.matches(expected) == true) return
+            if (attempt < 29) sleeper(1_000)
+        }
+        throw CloudException(CloudErrors.FAILED, "cloud_upload_unverified")
+    }
+
+    private fun samePath(actual: String, expected: String): Boolean =
+        actual.isNotBlank() && YandexPaths.toDiskPath(actual) == YandexPaths.toDiskPath(expected)
+
 
     fun download(
         path: String,
         destination: File,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
         cancelled: () -> Boolean,
         progress: ByteProgress,
     ) {
         val link = getJson(resourceUrl("/v1/disk/resources/download", path), LinkDto.serializer())
-        val request = Request.Builder().url(link.href).get().build()
-        val call = http.newCall(request)
+        val request = Request.Builder().url(signedUrl(link, "GET")).get().build()
+        val call = signedDownloadHttp.newCall(request)
         try {
             call.execute().use { response ->
-                if (!response.isSuccessful) {
+                if (response.code != 200) {
                     throw CloudErrors.fromHttp(response.code, response.body?.string().orEmpty())
                 }
                 val body = response.body ?: throw CloudException(CloudErrors.FAILED)
                 val total = body.contentLength()
-                destination.parentFile?.mkdirs()
+                if (total >= 0L && total != expected.size) error("cloud_download_unverified")
                 var done = 0L
                 body.byteStream().use { input ->
-                    java.io.FileOutputStream(destination).use { output ->
+                    SafeLocalReplace.write(destination, expected.size, overwrite, expected, cancelled) { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         while (true) {
                             if (cancelled()) {
@@ -132,17 +238,15 @@ class YandexDiskApi(
                             done += read
                             progress.onBytes(done, total)
                         }
-                        output.flush()
-                        output.fd.sync()
+                        if (cancelled()) throw InterruptedException("cancelled")
                     }
-                }
-                if (total >= 0L && done != total) {
-                    throw CloudException(CloudErrors.FAILED, "size_mismatch")
                 }
             }
         } catch (error: Exception) {
-            destination.delete()
             if (cancelled() || error is InterruptedException) throw InterruptedException("cancelled")
+            if (error.message in setOf("size_mismatch", "transfer_source_changed", "cloud_download_unverified")) {
+                throw CloudException(CloudErrors.FAILED, "cloud_download_unverified", error)
+            }
             throw CloudErrors.fromThrowable(error)
         }
     }
@@ -160,9 +264,12 @@ class YandexDiskApi(
     }
 
     private fun pollHref(href: String?) {
-        val target = href ?: return
+        val target = href?.toHttpUrl() ?: throw CloudException(CloudErrors.FAILED, "cloud_operation_unverified")
+        if (!sameOrigin(target) || !target.encodedPath.startsWith("/v1/disk/operations/")) {
+            throw CloudException(CloudErrors.FAILED, "cloud_operation_unverified")
+        }
         repeat(60) {
-            val dto = getJson(target.toHttpUrl(), OperationDto.serializer())
+            val dto = getJson(target, OperationDto.serializer())
             when (dto.status) {
                 "success" -> return
                 "failed" -> throw CloudException(CloudErrors.FAILED, "operation_failed")
@@ -188,7 +295,7 @@ class YandexDiskApi(
         while (attempt < 4) {
             if (cancelled()) throw InterruptedException("cancelled")
             try {
-                http.newCall(request).execute().use { response ->
+                apiHttp.newCall(request).execute().use { response ->
                     val payload = response.body?.string().orEmpty()
                     if (response.code == 429 && attempt < 3) {
                         val retryAfter = response.header("Retry-After")?.toLongOrNull()
@@ -197,7 +304,7 @@ class YandexDiskApi(
                         lastError = CloudErrors.fromHttp(429, payload)
                         return@use
                     }
-                    if (!response.isSuccessful && response.code !in allow) {
+                    if (if (allow.isEmpty()) !response.isSuccessful else response.code !in allow) {
                         throw CloudErrors.fromHttp(response.code, payload)
                     }
                     val href = payload.takeIf { it.isNotBlank() }?.let {
@@ -221,8 +328,8 @@ class YandexDiskApi(
     ) {
         if (cancelled()) throw InterruptedException("cancelled")
         try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful && response.code !in allow) {
+            apiHttp.newCall(request).execute().use { response ->
+                if (if (allow.isEmpty()) !response.isSuccessful else response.code !in allow) {
                     throw CloudErrors.fromHttp(response.code, response.body?.string().orEmpty())
                 }
             }
@@ -234,7 +341,21 @@ class YandexDiskApi(
         }
     }
 
+    private fun sameOrigin(url: HttpUrl): Boolean =
+        url.scheme == diskRoot.scheme && url.host == diskRoot.host && url.port == diskRoot.port
+
+    private fun signedUrl(link: LinkDto, method: String): HttpUrl {
+        val url = link.href.toHttpUrl()
+        if (link.templated || (link.method != null && !link.method.equals(method, ignoreCase = true)) ||
+            url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            (url.scheme != "https" && !sameOrigin(url))) {
+            throw CloudException(CloudErrors.FAILED, "cloud_operation_unverified")
+        }
+        return url
+    }
+
     private fun authorized(builder: Request.Builder): Request {
+        check(sameOrigin(builder.build().url)) { "cloud_operation_unverified" }
         val token = tokenProvider()?.takeIf { it.isNotBlank() } ?: throw CloudException(CloudErrors.NOT_CONNECTED)
         return builder.header("Authorization", "OAuth $token").header("Accept", "application/json").build()
     }
@@ -262,12 +383,12 @@ private data class ApiResponse(val code: Int, val body: String, val href: String
 
 object YandexPaths {
     fun toDiskPath(path: String): String {
-        val clean = path.trim().removePrefix("disk:").trim('/')
+        val clean = path.removePrefix("disk:").trim('/')
         return if (clean.isEmpty()) "disk:/" else "disk:/$clean"
     }
 
     fun fromDiskPath(path: String): String {
-        val clean = path.removePrefix("disk:").trim()
+        val clean = path.removePrefix("disk:")
         return io.duox.filemanager.domain.model.VfsPath.normalizeCloudPath(clean.ifBlank { "/" })
     }
 
@@ -289,11 +410,19 @@ data class ResourceDto(
     val name: String = "",
     val path: String = "",
     val type: String = "",
-    val size: Long = 0L,
+    val size: Long = -1L,
+    val md5: String? = null,
+    val sha256: String? = null,
     val modified: String? = null,
     @SerialName("mime_type") val mimeType: String? = null,
     @SerialName("_embedded") val embedded: ResourceListDto? = null,
 )
+
+private fun ResourceDto.fingerprint(): ContentFingerprint? {
+    val sha = sha256?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+    val md = md5?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
+    return if (sha == null && md == null) null else ContentFingerprint(size, sha, md)
+}
 
 @Serializable
 data class ResourceListDto(

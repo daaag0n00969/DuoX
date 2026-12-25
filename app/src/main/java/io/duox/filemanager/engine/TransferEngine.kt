@@ -6,6 +6,10 @@ import io.duox.filemanager.domain.model.OperationKind
 import io.duox.filemanager.domain.model.OperationProgress
 import io.duox.filemanager.domain.model.VfsPath
 import io.duox.filemanager.engine.vfs.ByteProgress
+import io.duox.filemanager.engine.vfs.ContentFingerprint
+import io.duox.filemanager.engine.vfs.SafeLocalReplace
+import java.util.UUID
+import java.nio.file.Files
 import io.duox.filemanager.engine.vfs.FileSystemProvider
 import io.duox.filemanager.engine.vfs.LocalFileSystemProvider
 import kotlinx.coroutines.Dispatchers
@@ -14,11 +18,9 @@ import java.io.File
 
 /**
  * Cross-pane copy/move across local storage and cloud providers.
- * Local ↔ local still goes through [LocalFileEngine] so existing overlap
- * and conflict behaviour stays unchanged.
+ * The same checked copy/cleanup policy covers local and cloud transfers.
  */
 class TransferEngine(
-    private val localEngine: LocalFileEngine,
     private val localProvider: LocalFileSystemProvider,
     private val cloudProvider: () -> FileSystemProvider?,
     private val cacheDir: File,
@@ -50,131 +52,183 @@ class TransferEngine(
         progress: ProgressListener,
         move: Boolean,
     ) = withContext(Dispatchers.IO) {
-        if (sources.all { it is VfsPath.Local } && destinationDir is VfsPath.Local) {
-            val files = sources.map { File((it as VfsPath.Local).path) }
-            val dest = File(destinationDir.path)
-            if (move) {
-                localEngine.move(files, dest, policy, conflictHandler, cancelled, progress)
-            } else {
-                localEngine.copy(files, dest, policy, conflictHandler, cancelled, progress)
-            }
-            return@withContext
-        }
-
+        // A transfer must not silently switch to another cloud account halfway through.
+        val cloud = if (sources.any { it is VfsPath.Cloud } || destinationDir is VfsPath.Cloud) {
+            cloudProvider() ?: error("cloud_not_connected")
+        } else null
+        val context = Providers(cloud)
         val kind = if (move) OperationKind.MOVE else OperationKind.COPY
+        sources.forEach { source ->
+            check(Names.isValid(source.name)) { "invalid_name" }
+            ensureNoOverlap(source, destinationDir.child(source.name))
+        }
+        if (destinationDir is VfsPath.Local) {
+            val dir = File(destinationDir.path)
+            if (!dir.isDirectory && !dir.mkdirs()) error("transfer_type_conflict")
+        }
         sources.forEachIndexed { index, source ->
             checkCancelled(cancelled)
             progress.onProgress(OperationProgress(kind, source.name, index, sources.size))
-            ensureNoOverlap(source, destinationDir.child(source.name))
-            val destProvider = providerFor(destinationDir)
             val desired = destinationDir.child(source.name)
-            val existing = destProvider.stat(desired)
-            val target = resolveConflict(source, desired, existing != null, policy, conflictHandler, cancelled)
+            val existing = context.forPath(desired).stat(desired)
+            val target = resolveConflict(context, source, desired, existing != null, policy, conflictHandler, cancelled)
                 ?: return@forEachIndexed
-            transferOne(source, target, destProvider, move, cancelled, progress, kind, index, sources.size)
+            ensureNoOverlap(source, target.path)
+            val records = mutableListOf<CopiedItem>()
+            transferOne(context, source, target.path, target.overwrite, move, records, cancelled, progress, kind, index, sources.size)
+            if (move && records.isNotEmpty()) removeVerifiedSources(context, records, cancelled)
         }
         progress.onProgress(OperationProgress(kind, "", sources.size, sources.size))
     }
 
+    private inner class Providers(private val cloud: FileSystemProvider?) {
+        fun forPath(path: VfsPath): FileSystemProvider = when (path) {
+            is VfsPath.Local -> localProvider
+            is VfsPath.Cloud -> cloud ?: error("cloud_not_connected")
+            is VfsPath.ZipEntry -> error("zip_only")
+        }
+    }
+
+    private data class Target(val path: VfsPath, val overwrite: Boolean)
+    private data class CopiedItem(
+        val source: VfsPath,
+        val target: VfsPath,
+        val fingerprint: ContentFingerprint?,
+        val children: Set<String> = emptySet(),
+    )
+
     private suspend fun transferOne(
+        context: Providers,
         source: VfsPath,
         target: VfsPath,
-        destProvider: FileSystemProvider,
+        overwrite: Boolean,
         move: Boolean,
+        records: MutableList<CopiedItem>,
         cancelled: () -> Boolean,
         progress: ProgressListener,
         kind: OperationKind,
         index: Int,
         total: Int,
     ) {
-        val sourceProvider = providerFor(source)
+        checkCancelled(cancelled)
+        val sourceProvider = context.forPath(source)
+        val destProvider = context.forPath(target)
+        val sourceItem = sourceProvider.stat(source) ?: error("transfer_source_changed")
+        val existing = destProvider.stat(target)
+        check(existing == null || overwrite) { "transfer_target_changed" }
+        check(existing == null || existing.isDirectory == sourceItem.isDirectory) { "transfer_type_conflict" }
         if (source is VfsPath.Cloud && target is VfsPath.Cloud && source.accountId == target.accountId) {
-            val overwrite = destProvider.stat(target) != null
+            // Never replace a folder via the native destructive overwrite API. A future
+            // tree transaction must be verified before supporting that operation.
+            if (existing != null && sourceItem.isDirectory) error("cloud_folder_replace_unsupported")
+            val replaceExisting = existing != null && overwrite
             val done = if (move) {
-                sourceProvider.moveWithin(source, target, overwrite)
+                sourceProvider.moveWithin(source, target, replaceExisting, cancelled)
             } else {
-                sourceProvider.copyWithin(source, target, overwrite)
+                sourceProvider.copyWithin(source, target, replaceExisting, cancelled)
             }
             if (done) return
         }
-
-        val sourceItem = sourceProvider.stat(source) ?: error("cloud_not_found")
         if (sourceItem.isDirectory) {
             destProvider.mkdir(target)
-            sourceProvider.list(source).forEach { child ->
+            val children = sourceProvider.list(source)
+            val names = children.map { it.name }.toSet()
+            check(names.size == children.size) { "transfer_source_changed" }
+            children.forEach { child ->
                 checkCancelled(cancelled)
-                val childSource = VfsPath.parse(child.path)
-                transferOne(
-                    source = childSource,
-                    target = target.child(child.name),
-                    destProvider = destProvider,
-                    move = false,
-                    cancelled = cancelled,
-                    progress = progress,
-                    kind = kind,
-                    index = index,
-                    total = total,
-                )
+                check(Names.isValid(child.name)) { "invalid_name" }
+                // Derive child paths from the parent, not an arbitrary returned path.
+                val childSource = source.child(child.name)
+                check(child.path == childSource.displayPath) { "transfer_source_changed" }
+                transferOne(context, childSource, target.child(child.name), overwrite, false, records, cancelled, progress, kind, index, total)
             }
-            if (move) sourceProvider.delete(source)
+            records += CopiedItem(source, target, null, names)
             return
         }
 
-        val temp = File(cacheDir, "xfer-${source.displayPath.hashCode().toUInt()}-${source.name}")
+        val expected = sourceProvider.fingerprint(source, cancelled)
+        val temp = File(cacheDir, "xfer-${UUID.randomUUID()}")
+        val bytesProgress = ByteProgress { done, bytesTotal ->
+            progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
+        }
         try {
-            if (source is VfsPath.Local && target is VfsPath.Cloud) {
-                destProvider.uploadFrom(File(source.path), target, cancelled) { done, bytesTotal ->
-                    progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
-                }
+            if (source is VfsPath.Local && target is VfsPath.Local) {
+                SafeLocalReplace.copy(File(source.path), File(target.path), cancelled, bytesProgress, overwrite, expected)
+            } else if (source is VfsPath.Local && target is VfsPath.Cloud) {
+                destProvider.uploadFrom(File(source.path), target, cancelled, bytesProgress, overwrite)
             } else if (target is VfsPath.Local) {
-                val destination = File(target.path)
-                val staging = File(cacheDir, "local-${java.util.UUID.randomUUID()}-${source.name}")
-                try {
-                    sourceProvider.downloadTo(source, staging, cancelled) { done, bytesTotal ->
-                        progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
-                    }
-                    io.duox.filemanager.engine.vfs.SafeLocalReplace.copy(staging, destination, cancelled)
-                } finally {
-                    staging.delete()
-                }
+                sourceProvider.downloadVerifiedTo(source, File(target.path), expected, overwrite, cancelled, bytesProgress)
             } else {
-                sourceProvider.downloadTo(source, temp, cancelled, ByteProgress { _, _ -> })
-                destProvider.uploadFrom(temp, target, cancelled) { done, bytesTotal ->
-                    progress.onProgress(OperationProgress(kind, source.name, index, total, done, bytesTotal))
-                }
+                sourceProvider.downloadTo(source, temp, cancelled, bytesProgress)
+                check(expected.matches(ContentFingerprint.read(temp, cancelled))) { "cloud_download_unverified" }
+                destProvider.uploadFrom(temp, target, cancelled, bytesProgress, overwrite)
             }
-            if (move) sourceProvider.delete(source)
+            check(expected.matches(destProvider.fingerprint(target, cancelled))) { "cloud_upload_unverified" }
+            checkCancelled(cancelled)
+            records += CopiedItem(source, target, expected)
         } finally {
             temp.delete()
         }
     }
 
+    private suspend fun removeVerifiedSources(context: Providers, records: List<CopiedItem>, cancelled: () -> Boolean) {
+        // Validate the entire item/tree before removing anything. A folder may have gained
+        // files while a long copy was running; they must never be recursively deleted.
+        for (item in records) {
+            checkCancelled(cancelled)
+            val sourceProvider = context.forPath(item.source)
+            val destProvider = context.forPath(item.target)
+            val fingerprint = item.fingerprint
+            if (fingerprint == null) {
+                check(sourceProvider.stat(item.source)?.isDirectory == true &&
+                    sourceProvider.list(item.source).map { it.name }.toSet() == item.children &&
+                    destProvider.stat(item.target)?.isDirectory == true) { "transfer_source_changed" }
+            } else {
+                check(fingerprint.matches(sourceProvider.fingerprint(item.source, cancelled))) { "transfer_source_changed" }
+                check(fingerprint.matches(destProvider.fingerprint(item.target, cancelled))) { "cloud_upload_unverified" }
+            }
+        }
+        // Post-order: files first, then empty directories only. Recheck immediately before deletion.
+        for (item in records) {
+            checkCancelled(cancelled)
+            val sourceProvider = context.forPath(item.source)
+            val fingerprint = item.fingerprint
+            if (fingerprint == null) {
+                sourceProvider.deleteEmptyDirectory(item.source)
+            } else {
+                check(fingerprint.matches(context.forPath(item.target).fingerprint(item.target, cancelled))) { "cloud_upload_unverified" }
+                check(fingerprint.matches(sourceProvider.fingerprint(item.source, cancelled))) { "transfer_source_changed" }
+                checkCancelled(cancelled)
+                sourceProvider.deleteTransferredFile(item.source)
+            }
+        }
+    }
+
     private suspend fun resolveConflict(
+        context: Providers,
         source: VfsPath,
         desired: VfsPath,
         exists: Boolean,
         policy: ConflictPolicy,
         handler: ConflictHandler?,
         cancelled: () -> Boolean,
-    ): VfsPath? {
-        if (!exists) return desired
+    ): Target? {
+        if (!exists) return Target(desired, false)
         val decided = if (policy == ConflictPolicy.ASK) {
             handler?.resolve(ConflictInfo(source.displayPath, desired.displayPath, desired.name))
                 ?: ConflictPolicy.SKIP
-        } else {
-            policy
-        }
+        } else policy
         checkCancelled(cancelled)
         return when (decided) {
             ConflictPolicy.SKIP, ConflictPolicy.ASK -> null
-            ConflictPolicy.OVERWRITE -> desired
-            ConflictPolicy.KEEP_BOTH -> uniqueSibling(desired)
+            ConflictPolicy.OVERWRITE -> Target(desired, true)
+            ConflictPolicy.KEEP_BOTH -> Target(uniqueSibling(context, desired), false)
         }
     }
 
-    private suspend fun uniqueSibling(desired: VfsPath): VfsPath {
+    private suspend fun uniqueSibling(context: Providers, desired: VfsPath): VfsPath {
         val parent = desired.parent() ?: return desired
-        val provider = providerFor(parent)
+        val provider = context.forPath(parent)
         val names = provider.list(parent).map { it.name }.toSet()
         val desiredName = desired.name
         if (desiredName !in names) return desired
@@ -189,12 +243,6 @@ class TransferEngine(
         }
     }
 
-    private fun providerFor(path: VfsPath): FileSystemProvider = when (path) {
-        is VfsPath.Local -> localProvider
-        is VfsPath.Cloud -> cloudProvider() ?: error("cloud_not_connected")
-        is VfsPath.ZipEntry -> error("zip_only")
-    }
-
     private fun ensureNoOverlap(source: VfsPath, target: VfsPath) {
         if (source is VfsPath.Cloud && target is VfsPath.Cloud && source.accountId == target.accountId) {
             val from = source.normalizedPath.trimEnd('/')
@@ -202,9 +250,12 @@ class TransferEngine(
             check(from != to && !to.startsWith("$from/") && !from.startsWith("$to/")) { "transfer_overlap" }
         }
         if (source is VfsPath.Local && target is VfsPath.Local) {
-            val from = File(source.path).canonicalFile.path
-            val to = File(target.path).canonicalFile.path
-            check(from != to && !to.startsWith(from + File.separator) && !from.startsWith(to + File.separator)) {
+            val sourceFile = File(source.path)
+            val targetFile = File(target.path)
+            val from = sourceFile.canonicalFile.toPath()
+            val to = targetFile.canonicalFile.toPath()
+            check(!from.startsWith(to) && !to.startsWith(from) &&
+                !(sourceFile.exists() && targetFile.exists() && Files.isSameFile(sourceFile.toPath(), targetFile.toPath()))) {
                 "transfer_overlap"
             }
         }

@@ -75,6 +75,7 @@ fun BrowserScreen(
     onOpenSettings: () -> Unit,
     onOpenSearch: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
+    onOpenPreview: (String) -> Unit,
     onToggleHidden: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -98,7 +99,7 @@ fun BrowserScreen(
     LaunchedEffect(state.pendingOpen) {
         val path = viewModel.consumePendingOpen() ?: return@LaunchedEffect
         val file = File(path)
-        if (MimeTypes.isText(file.name)) onOpenEditor(path)
+        if (MimeTypes.isText(file.name)) onOpenPreview(path)
         else if (!opener.openWith(file)) {
             Toast.makeText(context, resources.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
         }
@@ -121,6 +122,17 @@ fun BrowserScreen(
             "cancelled" -> resources.getString(R.string.operation_cancelled)
             "done" -> resources.getString(R.string.operation_done)
             "transfer_overlap" -> resources.getString(R.string.transfer_overlap)
+            "transfer_source_changed" -> resources.getString(R.string.transfer_source_changed)
+            "transfer_target_changed" -> resources.getString(R.string.transfer_target_changed)
+            "preview_cache_full" -> resources.getString(R.string.preview_cache_full)
+            "cloud_folder_replace_unsupported" -> resources.getString(R.string.cloud_folder_replace_unsupported)
+            "transfer_type_conflict" -> resources.getString(R.string.transfer_type_conflict)
+            "transfer_symlink" -> resources.getString(R.string.transfer_symlink)
+            "local_backup_retained" -> resources.getString(R.string.local_backup_retained)
+            "cloud_upload_unverified" -> resources.getString(R.string.cloud_upload_unverified)
+            "cloud_download_unverified" -> resources.getString(R.string.cloud_download_unverified)
+            "cloud_operation_unverified" -> resources.getString(R.string.cloud_operation_unverified)
+            "operation_busy" -> resources.getString(R.string.operation_busy)
             "extract_archive_overlap" -> resources.getString(R.string.extract_archive_overlap)
             "zip_encrypted" -> resources.getString(R.string.zip_encrypted)
             "zip_invalid" -> resources.getString(R.string.zip_invalid)
@@ -657,18 +669,20 @@ private fun BrowserDialogHost(
                     viewModel.showDialog { it.copy(more = false) }
                 },
                 stringResource(R.string.action_open_with) to {
-                    selected.firstOrNull { !it.isDirectory && !it.isVirtual }?.let { opener.openWith(File(it.path)) }
+                    selected.firstOrNull { !it.isDirectory && !it.isVirtual && BrowseLocation.parse(it.path) is BrowseLocation.Directory }?.let { opener.openWith(File(it.path)) }
+                        ?: Toast.makeText(context, context.getString(R.string.copy_to_device_first), Toast.LENGTH_SHORT).show()
                     viewModel.showDialog { it.copy(more = false) }
                 },
                 stringResource(R.string.action_share) to {
-                    val files = selected.filter { !it.isDirectory && !it.isVirtual }.map { File(it.path) }
+                    val files = selected.filter { !it.isDirectory && !it.isVirtual && BrowseLocation.parse(it.path) is BrowseLocation.Directory }.map { File(it.path) }
                     if (!opener.share(files)) {
                         Toast.makeText(context, context.getString(R.string.share_failed), Toast.LENGTH_SHORT).show()
                     }
                     viewModel.showDialog { it.copy(more = false) }
                 },
                 stringResource(R.string.action_edit) to {
-                    selected.firstOrNull { MimeTypes.isText(it.name) && !it.isVirtual }?.let { onOpenEditor(it.path) }
+                    selected.firstOrNull { MimeTypes.isText(it.name) && !it.isVirtual && BrowseLocation.parse(it.path) is BrowseLocation.Directory }?.let { onOpenEditor(it.path) }
+                        ?: Toast.makeText(context, context.getString(R.string.copy_to_device_first), Toast.LENGTH_SHORT).show()
                     viewModel.showDialog { it.copy(more = false) }
                 },
                 stringResource(R.string.swap_panes) to {

@@ -153,4 +153,59 @@ class ZipEngineTest {
         assertThat(File(dest, names[0]).readText()).isEqualTo("new")
         assertThat(File(dest, names[1]).readText()).isEqualTo("old")
     }
+    @Test
+    fun cancelledCompressionLeavesNoPartialArchiveAndExistingArchiveIsNeverClobbered() = runTest {
+        val source = tmp.newFile("source.txt").apply { writeText("payload") }
+        val existing = tmp.newFile("existing.zip").apply { writeText("old archive") }
+        val collision = runCatching { engine.compressZip(listOf(source), existing) }
+        assertThat(collision.exceptionOrNull()?.message).isEqualTo("transfer_target_changed")
+        assertThat(existing.readText()).isEqualTo("old archive")
+        val target = File(tmp.root, "cancelled.zip")
+        var cancelled = false
+        val result = runCatching { engine.compressZip(listOf(source), target, cancelled = { cancelled }, progress = { cancelled = true }) }
+        assertThat(result.isFailure).isTrue()
+        assertThat(target.exists()).isFalse()
+        assertThat(source.readText()).isEqualTo("payload")
+    }
+
+    @Test
+    fun compressionRejectsAnArchiveInsideItsOwnSourceAndPreservesEmptyFolders() = runTest {
+        val source = tmp.newFolder("source")
+        File(source, "empty").mkdir()
+        val bad = File(source, "out.zip")
+        assertThat(runCatching { engine.compressZip(listOf(source), bad) }.exceptionOrNull()?.message).isEqualTo("transfer_overlap")
+        assertThat(bad.exists()).isFalse()
+        val zip = File(tmp.root, "good.zip")
+        engine.compressZip(listOf(source), zip)
+        val dest = tmp.newFolder("out")
+        engine.extractZip(zip, dest)
+        assertThat(File(dest, "source/empty").isDirectory).isTrue()
+    }
+
+    @Test
+    fun crcMismatchCannotOverwriteAFileOrCachedEntry() = runTest {
+        val zip = File(tmp.root, "bad.zip")
+        val payload = "unique-file-payload".toByteArray()
+        val checksum = java.util.zip.CRC32().apply { update(payload) }
+        ZipOutputStream(zip.outputStream()).use { out ->
+            val entry = ZipEntry("note.txt").apply {
+                method = ZipEntry.STORED
+                size = payload.size.toLong()
+                compressedSize = size
+                this.crc = checksum.value
+            }
+            out.putNextEntry(entry); out.write(payload); out.closeEntry()
+        }
+        val bytes = zip.readBytes()
+        val offset = (0..bytes.size - payload.size).first { i -> payload.indices.all { j -> bytes[i+j] == payload[j] } }
+        bytes[offset + 4] = (bytes[offset + 4].toInt() xor 1).toByte()
+        zip.writeBytes(bytes)
+        val dest = tmp.newFolder("out")
+        val existing = File(dest, "note.txt").apply { writeText("keep") }
+        assertThat(runCatching { engine.extractZip(zip, dest, policy = ConflictPolicy.OVERWRITE) }.isFailure).isTrue()
+        assertThat(existing.readText()).isEqualTo("keep")
+        assertThat(runCatching { engine.materializeZipEntry(zip, "note.txt", existing) }.isFailure).isTrue()
+        assertThat(existing.readText()).isEqualTo("keep")
+    }
+
 }

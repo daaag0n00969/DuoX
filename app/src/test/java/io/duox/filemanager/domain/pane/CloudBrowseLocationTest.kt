@@ -35,4 +35,12 @@ class CloudBrowseLocationTest {
         state = PaneReducer.goBack(state, PaneId.LEFT)
         assertThat(state.left.activeTab.location).isEqualTo(docs)
     }
+    @Test
+    fun cloudPathRetainsTrailingSpacesInsteadOfAddressingDifferentFile() {
+        val path = VfsPath.Cloud("default", "/Docs/note.txt ")
+        assertThat(path.name).isEqualTo("note.txt ")
+        assertThat(VfsPath.parse(path.displayPath).displayPath).isEqualTo("yd://default/Docs/note.txt ")
+        assertThat(io.duox.filemanager.engine.yandex.YandexPaths.toDiskPath(path.normalizedPath)).isEqualTo("disk:/Docs/note.txt ")
+    }
+
 }
