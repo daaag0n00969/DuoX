@@ -246,6 +246,7 @@
     <string name="drop_on_other_pane">Drop here for the other pane</string>
     <string name="transfer_source_changed">The source changed during transfer. Unverified originals were not removed.</string>
     <string name="transfer_target_changed">A destination appeared during transfer. Retry and confirm the conflict.</string>
+    <string name="preview_cache_full">Preview cache is full. Copy the file to a regular storage folder instead, or clear the app cache after closing previews.</string>
     <string name="cloud_folder_replace_unsupported">Replacing an existing cloud folder is not supported safely yet. Choose Skip or Keep both.</string>
     <string name="transfer_type_conflict">File and folder conflict. Choose another destination or Keep both.</string>
     <string name="transfer_symlink">Symbolic links are not supported for cloud transfers.</string>

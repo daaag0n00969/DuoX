@@ -124,6 +124,7 @@ fun BrowserScreen(
             "transfer_overlap" -> resources.getString(R.string.transfer_overlap)
             "transfer_source_changed" -> resources.getString(R.string.transfer_source_changed)
             "transfer_target_changed" -> resources.getString(R.string.transfer_target_changed)
+            "preview_cache_full" -> resources.getString(R.string.preview_cache_full)
             "cloud_folder_replace_unsupported" -> resources.getString(R.string.cloud_folder_replace_unsupported)
             "transfer_type_conflict" -> resources.getString(R.string.transfer_type_conflict)
             "transfer_symlink" -> resources.getString(R.string.transfer_symlink)

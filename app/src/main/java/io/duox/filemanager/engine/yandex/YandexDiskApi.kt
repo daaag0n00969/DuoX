@@ -207,6 +207,8 @@ class YandexDiskApi(
     fun download(
         path: String,
         destination: File,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
         cancelled: () -> Boolean,
         progress: ByteProgress,
     ) {
@@ -220,9 +222,10 @@ class YandexDiskApi(
                 }
                 val body = response.body ?: throw CloudException(CloudErrors.FAILED)
                 val total = body.contentLength()
+                if (total >= 0L && total != expected.size) error("cloud_download_unverified")
                 var done = 0L
                 body.byteStream().use { input ->
-                    SafeLocalReplace.write(destination, total) { output ->
+                    SafeLocalReplace.write(destination, expected.size, overwrite, expected, cancelled) { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         while (true) {
                             if (cancelled()) {
@@ -238,12 +241,12 @@ class YandexDiskApi(
                         if (cancelled()) throw InterruptedException("cancelled")
                     }
                 }
-                if (total >= 0L && done != total) {
-                    throw CloudException(CloudErrors.FAILED, "size_mismatch")
-                }
             }
         } catch (error: Exception) {
             if (cancelled() || error is InterruptedException) throw InterruptedException("cancelled")
+            if (error.message in setOf("size_mismatch", "transfer_source_changed", "cloud_download_unverified")) {
+                throw CloudException(CloudErrors.FAILED, "cloud_download_unverified", error)
+            }
             throw CloudErrors.fromThrowable(error)
         }
     }

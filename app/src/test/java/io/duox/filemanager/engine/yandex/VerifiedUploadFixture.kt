@@ -15,6 +15,8 @@ internal class VerifiedUploadFixture(private val server: MockWebServer) : Dispat
     var pendingPolls = 0
     var neverFinalize = false
     var corruptStage = false
+    var corruptDownload = false
+    var onDownload: () -> Unit = {}
     var failCommit = false
     var deleteOldOnFailedCommit = false
     var acceptedCommitWithoutStatus = false
@@ -78,7 +80,9 @@ internal class VerifiedUploadFixture(private val server: MockWebServer) : Dispat
                 MockResponse().setBody("""{"href":"${server.url("/download-target")}","method":"GET"}""")
             }
             "/download-target" -> {
-                val bytes = files[downloadPath] ?: return MockResponse().setResponseCode(404)
+                val bytes = files[downloadPath]?.copyOf() ?: return MockResponse().setResponseCode(404)
+                if (corruptDownload && bytes.isNotEmpty()) bytes[0] = (bytes[0].toInt() xor 1).toByte()
+                onDownload()
                 MockResponse().setBody(okio.Buffer().write(bytes))
             }
             else -> MockResponse().setResponseCode(404)

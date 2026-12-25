@@ -240,6 +240,36 @@ class YandexDiskProviderTest {
     }
 
     @Test
+    fun directDownloadWrongDigestLeavesExistingDestinationUntouched() = runTest {
+        val fixture = VerifiedUploadFixture(server).apply {
+            files["disk:/remote.txt"] = "new".toByteArray()
+            corruptDownload = true
+        }
+        server.dispatcher = fixture
+        val destination = tmp.newFile("old-local.txt").apply { writeText("old") }
+        val result = runCatching { provider.downloadTo(VfsPath.Cloud("default", "/remote.txt"), destination) }
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("cloud_download_unverified")
+        assertThat(destination.readText()).isEqualTo("old")
+        assertThat(io.duox.filemanager.engine.vfs.SafeLocalReplace.leftoverTemps(destination.parentFile!!)).isEmpty()
+    }
+
+    @Test
+    fun directDownloadCannotOverwriteDestinationThatAppearsAfterSelection() = runTest {
+        val destination = java.io.File(tmp.root, "late.txt")
+        val fixture = VerifiedUploadFixture(server).apply {
+            files["disk:/remote.txt"] = "remote".toByteArray()
+            onDownload = { destination.writeText("local-late") }
+        }
+        server.dispatcher = fixture
+        val source = VfsPath.Cloud("default", "/remote.txt")
+        val expected = provider.fingerprint(source) { false }
+        val result = runCatching { provider.downloadVerifiedTo(source, destination, expected, false, { false }, ByteProgress { _, _ -> }) }
+        assertThat(result.isFailure).isTrue()
+        assertThat(destination.readText()).isEqualTo("local-late")
+        assertThat(io.duox.filemanager.engine.vfs.SafeLocalReplace.leftoverTemps(destination.parentFile!!)).isEmpty()
+    }
+
+    @Test
     fun nativeFileReplaceCopyAndMoveVerifyStageAndRetainSourceUntilCommit() = runTest {
         for (move in listOf(false, true)) {
             val fixture = VerifiedUploadFixture(server).apply {

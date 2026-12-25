@@ -64,6 +64,29 @@ interface FileSystemProvider {
         }
     }
 
+    /** Verified download to a user-selected destination, preserving its old contents until
+     * the bytes match the caller's source fingerprint. Providers can stream directly into
+     * the final directory's staging file; generic providers use a second checked stage. */
+    suspend fun downloadVerifiedTo(
+        path: VfsPath,
+        destination: java.io.File,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+        progress: ByteProgress,
+    ) {
+        val parent = destination.parentFile ?: error("transfer_type_conflict")
+        parent.mkdirs()
+        val candidate = java.io.File(parent, ".duox-tmp-${java.util.UUID.randomUUID()}")
+        try {
+            downloadTo(path, candidate, cancelled, progress)
+            check(expected.matches(ContentFingerprint.read(candidate, cancelled))) { "cloud_download_unverified" }
+            SafeLocalReplace.copy(candidate, destination, cancelled, overwrite = overwrite, expectedFingerprint = expected)
+        } finally {
+            candidate.delete()
+        }
+    }
+
     suspend fun uploadFrom(
         source: java.io.File,
         path: VfsPath,

@@ -156,14 +156,12 @@ class TransferEngine(
                 SafeLocalReplace.copy(File(source.path), File(target.path), cancelled, bytesProgress, overwrite, expected)
             } else if (source is VfsPath.Local && target is VfsPath.Cloud) {
                 destProvider.uploadFrom(File(source.path), target, cancelled, bytesProgress, overwrite)
+            } else if (target is VfsPath.Local) {
+                sourceProvider.downloadVerifiedTo(source, File(target.path), expected, overwrite, cancelled, bytesProgress)
             } else {
                 sourceProvider.downloadTo(source, temp, cancelled, bytesProgress)
                 check(expected.matches(ContentFingerprint.read(temp, cancelled))) { "cloud_download_unverified" }
-                if (target is VfsPath.Local) {
-                    SafeLocalReplace.copy(temp, File(target.path), cancelled, overwrite = overwrite, expectedFingerprint = ContentFingerprint.read(temp, cancelled))
-                } else {
-                    destProvider.uploadFrom(temp, target, cancelled, bytesProgress, overwrite)
-                }
+                destProvider.uploadFrom(temp, target, cancelled, bytesProgress, overwrite)
             }
             check(expected.matches(destProvider.fingerprint(target, cancelled))) { "cloud_upload_unverified" }
             checkCancelled(cancelled)

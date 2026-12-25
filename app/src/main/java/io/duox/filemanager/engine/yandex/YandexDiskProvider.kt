@@ -8,7 +8,6 @@ import io.duox.filemanager.engine.Names
 import io.duox.filemanager.engine.vfs.ByteProgress
 import io.duox.filemanager.engine.vfs.ContentFingerprint
 import io.duox.filemanager.engine.vfs.FileSystemProvider
-import io.duox.filemanager.engine.vfs.SafeLocalReplace
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilterInputStream
@@ -119,15 +118,20 @@ class YandexDiskProvider(
         cancelled: () -> Boolean,
         progress: ByteProgress,
     ) {
-        val expected = fingerprint(path, cancelled)
-        val staging = File(destination.parentFile, ".duox-tmp-${UUID.randomUUID()}")
-        try {
-            api.download(cloudOf(path).normalizedPath, staging, cancelled, progress)
-            check(expected.matches(ContentFingerprint.read(staging, cancelled))) { "cloud_download_unverified" }
-            SafeLocalReplace.copy(staging, destination, cancelled)
-        } finally {
-            staging.delete()
-        }
+        downloadVerifiedTo(path, destination, fingerprint(path, cancelled), true, cancelled, progress)
+    }
+
+    override suspend fun downloadVerifiedTo(
+        path: VfsPath,
+        destination: File,
+        expected: ContentFingerprint,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+        progress: ByteProgress,
+    ) {
+        // The API streams into a single sibling stage and verifies that actual stage
+        // before any rename. No extra cache copy or intermediate local replacement.
+        api.download(cloudOf(path).normalizedPath, destination, expected, overwrite, cancelled, progress)
     }
 
     override suspend fun uploadFrom(

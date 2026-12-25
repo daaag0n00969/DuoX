@@ -31,6 +31,7 @@ import io.duox.filemanager.engine.MimeTypes
 import io.duox.filemanager.engine.Names
 import io.duox.filemanager.engine.TransferEngine
 import io.duox.filemanager.engine.ZipProbe
+import io.duox.filemanager.engine.vfs.PreviewCacheBudget
 import io.duox.filemanager.engine.vfs.FileSystemProvider
 import io.duox.filemanager.engine.vfs.VfsBrowser
 import io.duox.filemanager.engine.yandex.CloudErrors
@@ -121,6 +122,7 @@ class DualPaneViewModel(
     )
     val state: StateFlow<BrowserUiState> = _state
 
+    private val previewBudget = PreviewCacheBudget(listOf(archiveCacheDir, cloudOpenCacheDir))
     private var operationJob: Job? = null
     @Volatile private var operationCancelled = false
     private var conflictWaiter: CompletableDeferred<Pair<ConflictPolicy, Boolean>>? = null
@@ -226,14 +228,18 @@ class DualPaneViewModel(
                 }
             }
         }) {
-            provider.downloadTo(
-                path = VfsPath.parse(item.path),
-                destination = cacheFile,
-                cancelled = { operationCancelled },
-                progress = { done, total ->
-                    publishProgress(OperationProgress(OperationKind.COPY, item.name, 0, 1, done, total))
-                },
-            )
+            val available = previewBudget.prepare(cacheFile, item.size)
+            try {
+                provider.downloadTo(
+                    path = VfsPath.parse(item.path),
+                    destination = cacheFile,
+                    cancelled = { operationCancelled },
+                    progress = { done, total ->
+                        check(done <= available && (total < 0L || total <= available)) { "preview_cache_full" }
+                        publishProgress(OperationProgress(OperationKind.COPY, item.name, 0, 1, done, total))
+                    },
+                )
+            } finally { previewBudget.releaseEmpty(cacheFile) }
         }
     }
 
@@ -258,13 +264,19 @@ class DualPaneViewModel(
         runOperation(OperationKind.EXTRACT, onSuccess = {
             if (cacheFile.exists()) navigate(BrowseLocation.Zip(cacheFile.absolutePath, "").displayPath, paneId)
         }) {
-            engine.materializeZipEntry(
-                zipFile = java.io.File(location.zipPath),
-                innerPath = location.innerPath,
-                destination = cacheFile,
-                cancelled = { operationCancelled },
-                progress = { publishProgress(it) },
-            )
+            val available = previewBudget.prepare(cacheFile, item.size)
+            try {
+                engine.materializeZipEntry(
+                    zipFile = java.io.File(location.zipPath),
+                    innerPath = location.innerPath,
+                    destination = cacheFile,
+                    cancelled = { operationCancelled },
+                    progress = {
+                        check(it.bytesDone <= available && it.bytesTotal <= available) { "preview_cache_full" }
+                        publishProgress(it)
+                    },
+                )
+            } finally { previewBudget.releaseEmpty(cacheFile) }
             when (engine.probeZip(cacheFile)) {
                 ZipProbe.OK -> Unit
                 ZipProbe.ENCRYPTED -> error("zip_encrypted")
@@ -279,13 +291,19 @@ class DualPaneViewModel(
         runOperation(OperationKind.EXTRACT, onSuccess = {
             if (cacheFile.exists()) _state.update { it.copy(pendingOpen = cacheFile.absolutePath) }
         }) {
-            engine.materializeZipEntry(
-                zipFile = java.io.File(location.zipPath),
-                innerPath = location.innerPath,
-                destination = cacheFile,
-                cancelled = { operationCancelled },
-                progress = { publishProgress(it) },
-            )
+            val available = previewBudget.prepare(cacheFile, item.size)
+            try {
+                engine.materializeZipEntry(
+                    zipFile = java.io.File(location.zipPath),
+                    innerPath = location.innerPath,
+                    destination = cacheFile,
+                    cancelled = { operationCancelled },
+                    progress = {
+                        check(it.bytesDone <= available && it.bytesTotal <= available) { "preview_cache_full" }
+                        publishProgress(it)
+                    },
+                )
+            } finally { previewBudget.releaseEmpty(cacheFile) }
         }
     }
 
