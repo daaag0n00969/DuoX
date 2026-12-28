@@ -54,6 +54,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/duox-release.jks"
       - name: Build signed release APK
         env:
+          DUOX_FULL_RELEASE: "1"
           DUOX_KEYSTORE_PATH: ${{ runner.temp }}/duox-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -84,6 +85,7 @@ jobs:
           "$tools/zipalign" -c -P 16 4 "$apk"
           badging=$("$tools/aapt2" dump badging "$apk")
           [[ "$badging" == "package: name='io.duox.filemanager' versionCode='$CODE' versionName='$VERSION' "* ]]
+          python3 scripts/check_release_yandex_id.py "$apk" app/yandex-client-id.txt
           mkdir -p dist
           cp "$apk" "dist/DuoX-v$VERSION.apk"
           sha256sum "dist/DuoX-v$VERSION.apk"
