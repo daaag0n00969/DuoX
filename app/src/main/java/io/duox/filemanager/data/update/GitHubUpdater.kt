@@ -29,7 +29,8 @@ internal class GitHubUpdater(context: Context) {
         .callTimeout(3, TimeUnit.MINUTES).build()
 
     val supportsInPlaceUpdate: Boolean get() = !BuildConfig.DEBUG && app.packageName == RELEASE_PACKAGE &&
-        BuildConfig.RELEASE_CERT_SHA256.matches(Regex("[a-f0-9]{64}"))
+        BuildConfig.RELEASE_CERT_SHA256.matches(Regex("[a-f0-9]{64}")) &&
+        BuildConfig.RELEASE_CERT_SHA256 != PUBLIC_DEBUG_CERT_SHA256
 
     suspend fun check(): ReleaseAsset? = withContext(Dispatchers.IO) {
         requireRelease()
@@ -63,11 +64,20 @@ internal class GitHubUpdater(context: Context) {
         requireRelease()
         val directory = File(app.cacheDir, "duox-verified-updates")
         if (!directory.exists() && !directory.mkdirs()) throw UpdateException(UpdateProblem.STORAGE)
-        // Do not delete a recently handed-off installer file. Limit cache to three files.
         val now = System.currentTimeMillis()
-        directory.listFiles()?.filter { it.isFile && it.name.matches(Regex("duox-update-[0-9]+\\.apk")) &&
-            now - it.lastModified() > 48 * 60 * 60 * 1000L }?.forEach { it.delete() }
-        if ((directory.listFiles()?.size ?: 3) >= 3 || directory.usableSpace < asset.size + 10 * 1024 * 1024L)
+        val previous = directory.listFiles()?.filter { isUpdateFile(it, directory) } ?: throw UpdateException(UpdateProblem.STORAGE)
+        // Reuse a verified download if installation was cancelled. Never modify a
+        // file already passed to the installer; revalidate its bytes and signature.
+        for (cached in previous.sortedByDescending { it.lastModified() }) {
+            currentCoroutineContext().ensureActive()
+            if (cached.length() == asset.size && hashFile(cached, asset.size) == asset.sha256) {
+                verifyArchive(cached, asset)
+                return@withContext cached
+            }
+        }
+        // Keep recently handed-off files available to the system installer.
+        previous.filter { now - it.lastModified() > 10 * 60 * 1000L }.forEach { it.delete() }
+        if ((directory.listFiles()?.count { isUpdateFile(it, directory) } ?: 3) >= 3 || directory.usableSpace < asset.size + 10 * 1024 * 1024L)
             throw UpdateException(UpdateProblem.STORAGE)
         val file = File.createTempFile("duox-update-", ".apk", directory)
         var verified = false
@@ -121,22 +131,34 @@ internal class GitHubUpdater(context: Context) {
         val dir = File(app.cacheDir, "duox-verified-updates").canonicalFile
         if (file.canonicalFile.parentFile != dir || file.length() != asset.size ||
             !file.name.matches(Regex("duox-update-[0-9]+\\.apk"))) throw UpdateException(UpdateProblem.INVALID_APK)
+        if (hashFile(file, asset.size) != asset.sha256) throw UpdateException(UpdateProblem.INVALID_APK)
+        verifyArchive(file, asset)
+        val uri = FileProvider.getUriForFile(app, app.packageName + ".updates", file)
+        Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private fun isUpdateFile(file: File, directory: File): Boolean =
+        file.isFile && file.name.matches(Regex("duox-update-[0-9]+\\.apk")) &&
+            file.canonicalFile.parentFile == directory.canonicalFile
+
+    private suspend fun hashFile(file: File, expectedSize: Long): String {
         val sha = MessageDigest.getInstance("SHA-256")
+        var count = 0L
         file.inputStream().use { input ->
             val buf = ByteArray(64 * 1024)
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val n = input.read(buf)
                 if (n < 0) break
+                count += n
+                if (count > expectedSize || count > MAX_APK) throw UpdateException(UpdateProblem.INVALID_APK)
                 sha.update(buf, 0, n)
             }
         }
-        if (hex(sha.digest()) != asset.sha256) throw UpdateException(UpdateProblem.INVALID_APK)
-        verifyArchive(file, asset)
-        val uri = FileProvider.getUriForFile(app, app.packageName + ".updates", file)
-        Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (count != expectedSize) throw UpdateException(UpdateProblem.INVALID_APK)
+        return hex(sha.digest())
     }
 
     private fun requireRelease() {

@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -42,26 +44,29 @@ jobs:
       - name: Decode dedicated signing keystore (required)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           : "${KEYSTORE_BASE64:?Missing production signing secret}"
-          : "${KEYSTORE_PASSWORD:?Missing production signing secret}"
-          : "${KEY_ALIAS:?Missing production signing alias}"
-          : "${KEY_PASSWORD:?Missing production signing secret}"
           [[ -f app/release-cert.sha256 ]] && grep -Exq '[a-f0-9]{64}' app/release-cert.sha256 || { echo "Missing or invalid production public certificate pin"; exit 1; }
           debug_sha=$(keytool -exportcert -keystore app/debug.keystore -alias androiddebugkey -storepass android | sha256sum | cut -d' ' -f1)
           [[ "$(cat app/release-cert.sha256)" != "$debug_sha" ]] || { echo "Never publish with the shared debug certificate"; exit 1; }
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/duox-release.jks"
-          echo "DUOX_KEYSTORE_PATH=$RUNNER_TEMP/duox-release.jks" >> "$GITHUB_ENV"
-          echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Build signed release APK
-        run: ./gradlew assembleRelease -PversionName=${{ steps.version.outputs.name }} -PversionCode=${{ steps.version.outputs.code }} --stacktrace
+        env:
+          DUOX_KEYSTORE_PATH: ${{ runner.temp }}/duox-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_PASSWORD:?Missing production signing secret}"
+          : "${KEY_ALIAS:?Missing production signing alias}"
+          : "${KEY_PASSWORD:?Missing production signing secret}"
+          ./gradlew --no-daemon assembleRelease -PversionName=${{ steps.version.outputs.name }} -PversionCode=${{ steps.version.outputs.code }} --stacktrace
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/duox-release.jks"
       - name: Verify and collect signed APK
         env:
           VERSION: ${{ steps.version.outputs.name }}
@@ -83,14 +88,9 @@ jobs:
           cp "$apk" "dist/DuoX-v$VERSION.apk"
           sha256sum "dist/DuoX-v$VERSION.apk"
       - name: Publish stable GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-          make_latest: true
-          files: dist/*.apk
-          fail_on_unmatched_files: true
-      - name: Remove temporary keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/duox-release.jks"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "DuoX $VERSION" --generate-notes --latest "dist/DuoX-v$VERSION.apk"

@@ -77,6 +77,7 @@ class ReleasePolicyTest {
         reject(UpdateProblem.DIFFERENT_SIGNER) { verify(archiveSigner = hash) }
         reject(UpdateProblem.DIFFERENT_SIGNER) { verify(installedSigner = hash, archiveSigner = hash) }
         reject(UpdateProblem.DIFFERENT_SIGNER) { verify(pin = "") }
+        reject(UpdateProblem.DIFFERENT_SIGNER) { verify(pin = PUBLIC_DEBUG_CERT_SHA256, installedSigner = PUBLIC_DEBUG_CERT_SHA256, archiveSigner = PUBLIC_DEBUG_CERT_SHA256) }
         reject(UpdateProblem.DIFFERENT_SIGNER) { verify(archiveSigner = null) }
     }
 }

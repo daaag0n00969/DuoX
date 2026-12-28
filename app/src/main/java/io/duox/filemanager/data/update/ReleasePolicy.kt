@@ -8,6 +8,7 @@ import java.io.IOException
 internal const val RELEASES_URL = "https://github.com/daaag0n00969/DuoX/releases/latest"
 internal const val RELEASE_API = "https://api.github.com/repos/daaag0n00969/DuoX/releases/latest"
 internal const val RELEASE_PACKAGE = "io.duox.filemanager"
+internal const val PUBLIC_DEBUG_CERT_SHA256 = "1129b7353fbc8e351a584eae5c5f3a7c35f7865b5d463a744b53c2b69f2072fc"
 internal const val MAX_APK = 100L * 1024 * 1024
 
 internal enum class UpdateProblem { NO_RELEASE, NETWORK, INVALID_RELEASE, INVALID_APK, DIFFERENT_SIGNER, NOT_RELEASE, STORAGE }
@@ -72,7 +73,7 @@ internal object ReleasePolicy {
             archiveCode != expected.version.code || archiveCode <= installedCode ||
             StableVersion.parse(installedName)?.let { expected.version > it } != true)
             throw UpdateException(UpdateProblem.INVALID_APK)
-        if (!Regex("[a-f0-9]{64}").matches(pinnedSigner) || installedSigner != pinnedSigner || archiveSigner != pinnedSigner)
+        if (!Regex("[a-f0-9]{64}").matches(pinnedSigner) || pinnedSigner == PUBLIC_DEBUG_CERT_SHA256 || installedSigner != pinnedSigner || archiveSigner != pinnedSigner)
             throw UpdateException(UpdateProblem.DIFFERENT_SIGNER)
     }
 }
