@@ -23,11 +23,19 @@ fun localProperty(key: String): String? {
         ?.takeIf { it.isNotEmpty() }
 }
 
-val yandexClientId = sequenceOf(
+// Public OAuth application ID; never put the OAuth secret or access token here.
+val registeredYandexClientId = rootProject.file("app/yandex-client-id.txt").readText().trim()
+require(registeredYandexClientId.matches(Regex("[a-f0-9]{32}"))) { "Missing or invalid DuoX public Yandex client ID" }
+val selectedYandexClientId = sequenceOf(
     findProperty("YANDEX_OAUTH_CLIENT_ID") as String?,
     localProperty("YANDEX_OAUTH_CLIENT_ID"),
     System.getenv("YANDEX_OAUTH_CLIENT_ID"),
-).mapNotNull { it?.takeIf(String::isNotBlank) }.firstOrNull().orEmpty()
+).mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }.firstOrNull() ?: registeredYandexClientId
+require(selectedYandexClientId.matches(Regex("[a-fA-F0-9]{32}"))) { "Invalid public Yandex client ID" }
+if (System.getenv("DUOX_FULL_RELEASE") == "1") {
+    require(selectedYandexClientId == registeredYandexClientId) { "Stable release must use the registered DuoX Yandex client" }
+}
+val yandexClientId = selectedYandexClientId
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 

@@ -35,14 +35,14 @@ The debug APK is written to `app/build/outputs/apk/debug/`.
 
 `app/debug.keystore` is a shared **non-secret** debug signing key (`alias androiddebugkey`, store/key password `android`). Local and CI `assembleDebug` builds use it so debug APKs share one certificate and can be installed as in-place updates. It is never used for release builds.
 
-Yandex Disk OAuth uses PKCE and never needs a client secret. Optional client ID:
+Yandex Disk OAuth uses PKCE and never needs a client secret. The registered public DuoX client ID is provided by `app/yandex-client-id.txt`; a fresh install can start sign-in without manually entering the ID. Developers may optionally override the public ID for local builds:
 
 ```bash
 # gradle.properties, local.properties, or -P
 YANDEX_OAUTH_CLIENT_ID=your-public-client-id
 ```
 
-If the property is empty, enter a client ID or paste a debug OAuth token in the Yandex Disk connection dialog. Do not commit tokens or secrets.
+An empty override falls back to the registered DuoX public ID. Existing user-configured IDs are preserved. The stable release workflow requires the registered ID and checks it in the packaged APK. Do not commit tokens or secrets.
 
 Override version metadata for local or CI builds:
 

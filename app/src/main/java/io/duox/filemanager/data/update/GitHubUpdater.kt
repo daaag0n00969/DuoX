@@ -72,6 +72,7 @@ internal class GitHubUpdater(context: Context) {
             currentCoroutineContext().ensureActive()
             if (cached.length() == asset.size && hashFile(cached, asset.size) == asset.sha256) {
                 verifyArchive(cached, asset)
+                cached.setLastModified(now)
                 return@withContext cached
             }
         }
