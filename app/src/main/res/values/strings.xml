@@ -259,4 +259,26 @@
     <string name="editor_saving">Saving…</string>
     <string name="editor_changed">File changed outside the editor. Your text remains here; copy it before reopening the file.</string>
     <string name="copy_to_device_first">Copy the file to the device first.</string>
+    <string name="settings_about_title">About</string>
+    <string name="settings_update_hint">Check the latest stable GitHub release. The app verifies the download and Android asks before installing.</string>
+    <string name="settings_update_debug">This is a debug build with a shared test key. For security, in-app installation is disabled. Install the stable DuoX app from GitHub separately; your files are not removed.</string>
+    <string name="settings_update_check">Check for updates</string>
+    <string name="settings_update_releases">Releases on GitHub</string>
+    <string name="settings_update_checking">Checking GitHub…</string>
+    <string name="settings_update_current">You already have the latest stable version.</string>
+    <string name="settings_update_no_release">No stable release is available, or GitHub returned 404.</string>
+    <string name="settings_update_invalid_release">Release data is incomplete or invalid. Nothing was installed.</string>
+    <string name="settings_update_invalid_apk">APK integrity, package or version did not match. Installation blocked.</string>
+    <string name="settings_update_signer">The APK signing certificate does not match your app. Installation blocked.</string>
+    <string name="settings_update_storage">Not enough update cache space. Try again later.</string>
+    <string name="settings_update_network">Could not check or download from GitHub. Check the connection and try again.</string>
+    <string name="settings_update_browser_error">Could not open GitHub in the browser.</string>
+    <string name="settings_update_available">DuoX %1$s is available</string>
+    <string name="settings_update_confirm">Download the verified APK and open the Android installer? Android will ask for your confirmation.</string>
+    <string name="settings_update_permission">Allow installation from DuoX in Android settings, then check for updates again.</string>
+    <string name="settings_update_install_error">Could not open the Android installer.</string>
+    <string name="settings_update_downloading">Downloading and verifying the APK…</string>
+    <string name="settings_update_install_ready">APK verified. Confirm the installation in Android.</string>
+    <string name="settings_update_install">Download and install</string>
+    <string name="settings_update_cancel">Cancel</string>
 </resources>

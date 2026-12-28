@@ -75,7 +75,9 @@ If these repository secrets exist, the release APK is signed:
 - `KEY_ALIAS`
 - `KEY_PASSWORD`
 
-If they are missing, the workflow still publishes clearly named `DuoX-vX.Y.Z-unsigned.apk` and `DuoX-vX.Y.Z-debug.apk` files so tagging works out of the box.
+The release job also requires the dedicated **public** SHA-256 certificate fingerprint in `app/release-cert.sha256`. Without production signing secrets and a verified pin, the job fails closed and never publishes a debug/unsigned APK. A signed production APK has the exact name `DuoX-vX.Y.Z.apk`. Keep the signing key and password outside Git; never reuse the shared debug key.
+
+Settings → About checks the public GitHub latest stable release, validates the exact asset, SHA-256, size, Android package, version code and installed/pinned certificate, and opens the Android installer only after verification. Debug builds can open the Releases page but cannot install updates through the app; the debug package is separate from the stable package.
 
 CI on pull requests and `main` runs tests, lint, and `assembleDebug`, then uploads the debug APK.
 

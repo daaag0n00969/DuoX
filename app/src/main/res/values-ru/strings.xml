@@ -259,4 +259,26 @@
     <string name="editor_saving">Сохранение…</string>
     <string name="editor_changed">Файл изменён вне редактора. Твой текст остался здесь; скопируй его перед повторным открытием.</string>
     <string name="copy_to_device_first">Сначала скопируй файл на устройство.</string>
+    <string name="settings_about_title">О программе</string>
+    <string name="settings_update_hint">Проверка стабильной версии на GitHub. Приложение проверит файл, а Android запросит подтверждение установки.</string>
+    <string name="settings_update_debug">Это тестовая сборка с общим отладочным ключом. Для безопасности установка обновления из неё отключена. Стабильную версию можно установить отдельно с GitHub; файлы при этом не удаляются.</string>
+    <string name="settings_update_check">Проверить и обновить</string>
+    <string name="settings_update_releases">Выпуски на GitHub</string>
+    <string name="settings_update_checking">Проверяем GitHub…</string>
+    <string name="settings_update_current">Установлена последняя стабильная версия.</string>
+    <string name="settings_update_no_release">Нет опубликованного стабильного выпуска или GitHub вернул ошибку 404.</string>
+    <string name="settings_update_invalid_release">Данные выпуска неполны или неверны. Ничего не установлено.</string>
+    <string name="settings_update_invalid_apk">Контрольная сумма, пакет или версия APK не совпали. Установка заблокирована.</string>
+    <string name="settings_update_signer">Подпись APK не совпадает с подписью приложения. Установка заблокирована.</string>
+    <string name="settings_update_storage">Недостаточно места в кэше обновлений. Попробуй позже.</string>
+    <string name="settings_update_network">Не удалось проверить или скачать обновление с GitHub. Проверь подключение.</string>
+    <string name="settings_update_browser_error">Не удалось открыть GitHub в браузере.</string>
+    <string name="settings_update_available">Доступна DuoX %1$s</string>
+    <string name="settings_update_confirm">Скачать проверенный APK и открыть установщик Android? Система запросит подтверждение.</string>
+    <string name="settings_update_permission">Разреши установку из DuoX в настройках Android, затем снова проверь обновления.</string>
+    <string name="settings_update_install_error">Не удалось открыть установщик Android.</string>
+    <string name="settings_update_downloading">Скачиваем и проверяем APK…</string>
+    <string name="settings_update_install_ready">APK проверен. Подтверди установку в Android.</string>
+    <string name="settings_update_install">Скачать и установить</string>
+    <string name="settings_update_cancel">Отмена</string>
 </resources>

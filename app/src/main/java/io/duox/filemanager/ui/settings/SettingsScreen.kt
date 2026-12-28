@@ -132,12 +132,14 @@ fun SettingsScreen(
                 onChecked = viewModel::setConfirmDelete,
             )
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.settings_about), style = MaterialTheme.typography.bodyMedium)
             Text(
                 stringResource(R.string.settings_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            AppUpdateSection()
         }
     }
 }

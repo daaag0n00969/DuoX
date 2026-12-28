@@ -5,6 +5,10 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+val releaseCert = rootProject.file("app/release-cert.sha256").takeIf { it.isFile }
+    ?.readText()?.trim().orEmpty()
+require(releaseCert.isEmpty() || releaseCert.matches(Regex("[a-f0-9]{64}"))) { "Invalid public release certificate SHA-256" }
+
 val injectedVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
 val injectedVersionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
 
@@ -40,6 +44,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "YANDEX_OAUTH_CLIENT_ID", "\"$yandexClientId\"")
+        buildConfigField("String", "RELEASE_CERT_SHA256", "\"$releaseCert\"")
     }
 
     val keystorePath = System.getenv("DUOX_KEYSTORE_PATH")
